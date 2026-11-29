@@ -471,6 +471,7 @@ function renderListBody() {
           hasImg ? h('span', { class: 'tag gray', text: '🖼 มีรูป' }) : null)),
       h('div', { class: 'qact h' },
         btn('ghost small', 'แก้ไข', function () { openEditor(it.id); }),
+        btn('ghost small', 'ทำสำเนา', function () { duplicateQuestion(it.id); }),
         btn('ghost small', 'ลบ', function () { confirmDelete(it); }))));
   });
   if (L.more) {
@@ -509,6 +510,40 @@ function confirmDelete(it) {
 
 /* ---------- 9) ตัวแก้ไขข้อสอบ ---------- */
 let ED = null;
+
+/* ทำสำเนาข้อเป็น "ข้อใหม่" (ใช้สร้างข้อคล้าย: ก๊อปแล้วแก้ตัวเลข/เฉลย)
+   - ยังไม่เขียนฐานข้อมูลจนกว่าครูจะกดบันทึก (เป็นข้อใหม่คนละรหัส ไม่กระทบข้อต้นฉบับ)
+   - ก๊อปจากเวอร์ชันล่าสุดของข้อต้นฉบับ: กลุ่ม ประเภท โจทย์ ตัวเลือก เฉลย คำอธิบาย
+   - ใส่หมายเหตุ "ข้อคล้ายของ #รหัส" ไว้เป็นตัวเชื่อมกับข้อต้นฉบับ */
+async function duplicateQuestion(questionId) {
+  showBusy('กำลังคัดลอกข้อสอบ...');
+  let rows;
+  try {
+    rows = await api('GET', 'exam_questions?id=eq.' + encodeURIComponent(questionId) +
+      '&select=id,pool,exam_question_versions(id,version_no,qtype,body,choices,image_path,source,note,exam_answer_keys(correct,explanation))' +
+      '&exam_question_versions.order=version_no.desc');
+  } catch (e) { hideBusy(); handleErr(e, 'คัดลอกข้อสอบไม่สำเร็จ'); return; }
+  hideBusy();
+  if (!rows || !rows.length || !(rows[0].exam_question_versions || []).length) {
+    handleErr(new Error('ไม่พบข้อสอบหรือยังไม่มีเวอร์ชันให้คัดลอก'), 'คัดลอกข้อสอบไม่สำเร็จ');
+    return;
+  }
+  const q = rows[0];
+  const ver = q.exam_question_versions[0];
+  const ed = blankEd();
+  ed.pool = q.pool;
+  loadVersionInto(ed, ver);
+  ed.questionId = null;      // เป็นข้อใหม่
+  ed.versionId = null;
+  ed.versions = [];
+  ed.note = 'ข้อคล้ายของ #' + q.id;
+  ed.dirty = true;           // ยังไม่ได้บันทึก (กันปิดหน้าโดยไม่ตั้งใจ)
+  const hasImg = !!ver.image_path || (ver.choices || []).some(function (c) { return c.image_path; });
+  ed.msg = { text: 'คัดลอกจากข้อ #' + q.id + ' แล้ว (ยังไม่บันทึก) แก้ตัวเลข เฉลย และคำอธิบายให้เป็นข้อคล้าย แล้วกดบันทึก' +
+    (hasImg ? '  •  ข้อนี้มีรูป: สำเนาใช้รูปเดิมร่วมกัน ถ้าตัวเลขในรูปต่างกัน ให้อัปโหลดรูปใหม่แทน' : ''), cls: 'ok' };
+  ED = ed;
+  renderEditor();
+}
 
 function blankEd() {
   return {
@@ -585,9 +620,10 @@ function field(label, control, hint) {
   return h('div', { class: 'field' }, h('label', { class: 'lb', text: label }), control, hint ? h('div', { class: 'hint', text: hint }) : null);
 }
 
-function textInput(value, onInput, ph) {
+function textInput(value, onInput, ph, mathLabel) {
   const i = h('input', { type: 'text', value: value || '', placeholder: ph || '' });
   i.oninput = function () { onInput(i.value); markDirty(); schedulePreview(); };
+  if (mathLabel) mbRegister(i, mathLabel);   // ช่องนี้แทรกสูตรจากแถบปุ่มได้
   return i;
 }
 
@@ -619,6 +655,7 @@ async function pickAndUpload(file, maxW, onChange) {
 }
 
 function renderEditor() {
+  MB_TARGET = null;
   const ed = ED;
   const isNew = ed.questionId === null;
   const curVer = ed.versions.filter(function (v) { return v.id === ed.versionId; })[0];
@@ -673,6 +710,7 @@ function renderEditor() {
   // --- โจทย์ ---
   const bodyTa = h('textarea', { placeholder: 'พิมพ์โจทย์ ใช้ $x^2$ สำหรับสูตรในบรรทัด และ $$...$$ สำหรับสูตรกลางบรรทัดใหม่' });
   bodyTa.value = ed.body;
+  mbRegister(bodyTa, 'โจทย์');
   bodyTa.oninput = function () { ed.body = bodyTa.value; markDirty(); schedulePreview(); };
 
   const stemImg = imageControl(ed.imagePath, MAX_STEM_W, function (name) { ed.imagePath = name; markDirty(); renderEditor(); });
@@ -701,7 +739,7 @@ function renderEditor() {
         return h('div', { class: 'crow' + (ed.correctId === c.id ? ' ok' : '') },
           h('div', { class: 'letter', text: c.id }),
           h('div', { class: 'cbody' },
-            textInput(c.text, function (v) { c.text = v; }, 'ข้อความตัวเลือก (ถ้าเป็นรูปล้วนเว้นว่างได้)'),
+            textInput(c.text, function (v) { c.text = v; }, 'ข้อความตัวเลือก (ถ้าเป็นรูปล้วนเว้นว่างได้)', 'ตัวเลือก ' + c.id),
             imageControl(c.image_path, MAX_CHOICE_W, function (name) { c.image_path = name; markDirty(); renderEditor(); }),
             h('label', { class: 'okpick' }, radio, 'ตัวเลือกนี้คือเฉลย')));
       }));
@@ -728,6 +766,7 @@ function renderEditor() {
   // --- คำอธิบาย / แหล่งที่มา / หมายเหตุ ---
   const explTa = h('textarea', { placeholder: 'คำอธิบายเฉลย (นักเรียนเห็นหลังส่งข้อสอบ ใช้สูตร KaTeX ได้)' });
   explTa.value = ed.explanation;
+  mbRegister(explTa, 'คำอธิบายเฉลย');
   explTa.oninput = function () { ed.explanation = explTa.value; markDirty(); schedulePreview(); };
 
   // --- ปุ่มบันทึก ---
@@ -740,6 +779,7 @@ function renderEditor() {
   }
 
   const left = h('div', null,
+    mathToolbar(bodyTa),
     h('div', { class: 'card' },
       h('h3', { text: isNew ? 'ข้อใหม่' : 'แก้ข้อ #' + ed.questionId }),
       field('กลุ่มของข้อ', poolBox),
@@ -747,11 +787,10 @@ function renderEditor() {
       field('ประเภท', typeSel),
           h('div', { class: 'field' },
         h('label', { class: 'lb', text: 'โจทย์' }), bodyTa,
-        h('div', { class: 'imgrow' },
-          btn('ghost small', 'แทรกตำแหน่งรูป [[รูป]]', function () { insertAtCursor(bodyTa, '[[รูป]]'); }),
-          h('span', { class: 'hint', id: 'stemWarn' })),
+        mbImageRow(bodyTa),
+        h('div', { class: 'imgrow' }, h('span', { class: 'hint', id: 'stemWarn' })),
         h('details', { class: 'help' },
-          h('summary', { text: 'วิธีวางรูปและคำบรรยายในโจทย์' }),
+          h('summary', { text: 'วิธีวางรูปและคำบรรยายในโจทย์ (หรือกดปุ่มรูปด้านบนได้เลย)' }),
           h('div', { class: 'hint', text: 'พิมพ์ [[รูป]] ตรงที่อยากให้รูปอยู่ จะมีข้อความเหนือรูป ใต้รูป หรือทั้งสองด้านก็ได้ ถ้าไม่พิมพ์ รูปจะอยู่ใต้ข้อความ' }),
           h('pre', { class: 'syn', text:
             'ข้อความที่อยู่เหนือรูป\n[[รูป]]\nข้อความที่อยู่ใต้รูป\n\n' +
@@ -790,6 +829,169 @@ function renderEditor() {
   ed.rendered = true;
   if (ed.msg) { setMsg(ed.msg.text, ed.msg.cls); ed.msg = null; }
   refreshPreview();
+}
+
+/* =====================================================================
+   แถบปุ่มสูตรคณิตศาสตร์ (กดแล้วใส่ LaTeX ให้) และปุ่มแทรกรูป
+   - ปุ่มทำงานกับช่องที่โฟกัสล่าสุด: โจทย์ / ตัวเลือก / คำอธิบายเฉลย
+   - อยู่นอกเครื่องหมาย $ จะครอบ $...$ ให้เอง อยู่ใน $...$ แล้วจะใส่เฉพาะสูตร
+   - มีข้อความที่เลือกอยู่: จะถูกใส่ลงในช่องแรกของสูตร (เช่น เลือก x+1 แล้วกดรากที่สอง = \sqrt{x+1})
+   - เครื่องหมายในแม่แบบ: § = ตำแหน่งเคอร์เซอร์ / ที่วางข้อความที่เลือก, ¦ = เคอร์เซอร์สุดท้ายเมื่อมีข้อความที่เลือก
+   ===================================================================== */
+let MB_TARGET = null;
+let MB_COLLAPSED = false;
+
+const MB_GROUPS = [
+  { name: 'โครงสร้าง', items: [
+    ['\\frac{a}{b}', 'เศษส่วน', '\\frac{§}{¦}'],
+    ['x^{b}', 'ยกกำลัง', '^{§}'],
+    ['x_{a}', 'ตัวห้อย', '_{§}'],
+    ['\\sqrt{x}', 'รากที่สอง', '\\sqrt{§}'],
+    ['\\sqrt[n]{x}', 'รากที่ n', '\\sqrt[§]{¦}'],
+    ['(\\,)', 'วงเล็บขยายตามขนาด', '\\left(§\\right)'],
+    ['|x|', 'ค่าสัมบูรณ์', '\\left|§\\right|'],
+    ['\\overline{x}', 'ขีดบน (ค่าเฉลี่ย)', '\\overline{§}'],
+    ['\\sum', 'ผลรวม', '\\sum_{§}^{¦}'],
+    ['\\int', 'อินทิกรัล', '\\int_{§}^{¦}'],
+    ['\\lim', 'ลิมิต', '\\lim_{§ \\to ¦}']
+  ] },
+  { name: 'เครื่องหมาย', items: [
+    ['\\times', 'คูณ', '\\times '], ['\\div', 'หาร', '\\div '], ['\\pm', 'บวกลบ', '\\pm '], ['\\cdot', 'จุดคูณ', '\\cdot '],
+    ['\\le', 'น้อยกว่าหรือเท่ากับ', '\\le '], ['\\ge', 'มากกว่าหรือเท่ากับ', '\\ge '], ['\\ne', 'ไม่เท่ากับ', '\\ne '], ['\\approx', 'ประมาณ', '\\approx '],
+    ['^\\circ', 'องศา', '^\\circ'], ['\\pi', 'พาย', '\\pi '], ['\\infty', 'อนันต์', '\\infty '], ['\\to', 'ลูกศร', '\\to '],
+    ['\\angle', 'มุม', '\\angle '], ['\\triangle', 'สามเหลี่ยม', '\\triangle '], ['\\parallel', 'ขนาน', '\\parallel '], ['\\perp', 'ตั้งฉาก', '\\perp ']
+  ] },
+  { name: 'กรีก', items: [
+    ['\\alpha', 'แอลฟา', '\\alpha '], ['\\beta', 'เบตา', '\\beta '], ['\\gamma', 'แกมมา', '\\gamma '], ['\\theta', 'ธีตา', '\\theta '],
+    ['\\lambda', 'แลมบ์ดา', '\\lambda '], ['\\mu', 'มิว', '\\mu '], ['\\sigma', 'ซิกมา', '\\sigma '], ['\\phi', 'ฟาย', '\\phi '],
+    ['\\Delta', 'เดลตา', '\\Delta '], ['\\Sigma', 'ซิกมาใหญ่', '\\Sigma ']
+  ] },
+  { name: 'ฟังก์ชัน', items: [
+    ['\\sin', 'sin', '\\sin '], ['\\cos', 'cos', '\\cos '], ['\\tan', 'tan', '\\tan '], ['\\log', 'log', '\\log '], ['\\ln', 'ln', '\\ln ']
+  ] }
+];
+
+function mbRegister(el, label) {
+  el.addEventListener('focus', function () { MB_TARGET = { el: el, label: label }; mbShowTarget(); });
+}
+function mbShowTarget() {
+  const t = $('mbTarget');
+  if (t) t.textContent = 'แทรกลงใน: ' + (MB_TARGET && MB_TARGET.el.isConnected ? MB_TARGET.label : 'โจทย์');
+}
+
+// ตำแหน่ง pos อยู่ภายใน $...$ หรือ $$...$$ หรือไม่ (ข้ามอักขระที่ถูก escape ด้วย \)
+function mbInMath(text, pos) {
+  let inline = false, display = false;
+  for (let i = 0; i < pos; i++) {
+    const c = text[i];
+    if (c === '\\') { i++; continue; }
+    if (c === '$') {
+      if (text[i + 1] === '$' && !inline) { display = !display; i++; }
+      else if (!display) { inline = !inline; }
+    }
+  }
+  return inline || display;
+}
+
+function mbInsert(el, tpl, raw) {
+  const v = el.value;
+  const a = typeof el.selectionStart === 'number' ? el.selectionStart : v.length;
+  const b = typeof el.selectionEnd === 'number' ? el.selectionEnd : a;
+  const sel = v.slice(a, b);
+  let out = '', curA = -1, curB = -1;
+  for (let k = 0; k < tpl.length; k++) {
+    const ch = tpl[k];
+    if (ch === '§' && curA < 0) { curA = out.length; out += sel; }
+    else if (ch === '¦' && curB < 0) { curB = out.length; }
+    else out += ch;
+  }
+  let cursor = out.length;
+  if (curA >= 0) cursor = sel ? (curB >= 0 ? curB : out.length) : curA;
+  if (!raw && !mbInMath(v, a)) { out = '$' + out + '$'; cursor += 1; }
+  el.value = v.slice(0, a) + out + v.slice(b);
+  if (el.setSelectionRange) el.setSelectionRange(a + cursor, a + cursor);
+  el.focus();
+  if (typeof el.oninput === 'function') el.oninput();
+}
+
+function mbBtn(content, tip, onClick) {
+  const b = h('button', { type: 'button', class: 'mb-btn', title: tip });
+  if (typeof content === 'string') b.textContent = content;   // มีข้อความอยู่แล้ว ใช้ข้อความเป็นชื่อปุ่ม
+  else { b.appendChild(content); b.setAttribute('aria-label', tip); }   // ปุ่มสัญลักษณ์: ใช้คำอธิบายเป็นชื่อสำหรับโปรแกรมอ่านหน้าจอ
+  b.onmousedown = function (e) { e.preventDefault(); };   // ไม่ให้ช่องข้อความเสียโฟกัส/การเลือกข้อความ
+  b.onclick = onClick;
+  return b;
+}
+
+function mbLabel(latex) {
+  const s = h('span', { class: 'mb-m' });
+  try {
+    if (window.katex) { window.katex.render(latex, s, { throwOnError: false }); return s; }
+  } catch (e) { /* ใช้ข้อความธรรมดาแทน */ }
+  s.textContent = latex.replace(/\\/g, '');
+  return s;
+}
+
+function mathToolbar(bodyTa) {
+  const target = function () { return (MB_TARGET && MB_TARGET.el.isConnected) ? MB_TARGET.el : bodyTa; };
+  const groups = h('div', { class: 'mb-groups' });
+  MB_GROUPS.forEach(function (g) {
+    const row = h('div', { class: 'mb-group' }, h('span', { class: 'mb-gl', text: g.name }));
+    g.items.forEach(function (it) {
+      row.appendChild(mbBtn(mbLabel(it[0]), it[1], function () { mbInsert(target(), it[2]); }));
+    });
+    groups.appendChild(row);
+  });
+  const own = h('div', { class: 'mb-group' }, h('span', { class: 'mb-gl', text: 'สูตร' }),
+    mbBtn('$ $', 'สูตรในบรรทัด', function () { mbInsert(target(), '$§$', true); }),
+    mbBtn('$$ $$', 'สูตรกลางบรรทัด (แยกบรรทัดใหม่)', function () { mbInsert(target(), '$$§$$', true); }));
+  groups.appendChild(own);
+
+  const toggle = h('button', { type: 'button', class: 'mb-toggle', text: MB_COLLAPSED ? '▸ แสดงปุ่ม' : '▾ ย่อ' });
+  const bar = h('div', { class: 'mbar' + (MB_COLLAPSED ? ' collapsed' : '') },
+    h('div', { class: 'mb-head' },
+      h('span', null, '✨ ปุ่มช่วยพิมพ์สูตร  •  '),
+      h('span', { id: 'mbTarget', text: 'แทรกลงใน: โจทย์' }),
+      toggle),
+    groups);
+  toggle.onclick = function () {
+    MB_COLLAPSED = !MB_COLLAPSED;
+    bar.classList.toggle('collapsed', MB_COLLAPSED);
+    toggle.textContent = MB_COLLAPSED ? '▸ แสดงปุ่ม' : '▾ ย่อ';
+  };
+  return bar;
+}
+
+// ปุ่มแทรกรูปในโจทย์: เลือกขนาด / ใส่คำบรรยาย (ถ้ามี [[รูป]] อยู่แล้ว จะแก้ตัวเดิมแทนการเพิ่มตัวใหม่ เพราะใช้ได้ครั้งเดียวต่อข้อ)
+function mbImage(ta, size, caption) {
+  const m = new RegExp(STEM_TOKEN_SRC, 'i').exec(ta.value);
+  let oldSize = '', oldCap = '';
+  if (m) {
+    const i = m[1].indexOf('|');
+    const head = (i >= 0 ? m[1].slice(0, i) : m[1]).trim();
+    oldSize = /เล็ก|small/i.test(head) ? 'เล็ก' : /ใหญ่|large/i.test(head) ? 'ใหญ่' : (head ? 'กลาง' : '');
+    oldCap = i >= 0 ? m[1].slice(i + 1).trim() : '';
+  }
+  const sz = size || oldSize || 'กลาง';
+  const cap = caption === null || caption === undefined ? oldCap : caption;
+  const tok = '[[รูป ' + sz + (cap || cap === '' && caption === '' ? ' | ' + cap : '') + ']]';
+  if (!m) { mbInsert(ta, tok, true); if (caption === '') { const p = ta.selectionStart - 2; ta.setSelectionRange(p, p); } return; }
+  ta.value = ta.value.slice(0, m.index) + tok + ta.value.slice(m.index + m[0].length);
+  let pos = m.index + tok.length;
+  if (caption === '') pos -= 2;
+  ta.focus();
+  if (ta.setSelectionRange) ta.setSelectionRange(pos, pos);
+  if (typeof ta.oninput === 'function') ta.oninput();
+}
+
+function mbImageRow(ta) {
+  const row = h('div', { class: 'mb-group mb-img' }, h('span', { class: 'mb-gl', text: 'แทรกรูป' }));
+  [['รูปเล็ก', 'เล็ก'], ['รูปกลาง', 'กลาง'], ['รูปใหญ่', 'ใหญ่']].forEach(function (x) {
+    row.appendChild(mbBtn(x[0], 'แทรก [[รูป ' + x[1] + ']] ตรงเคอร์เซอร์ (ถ้ามีอยู่แล้วจะเปลี่ยนขนาด)', function () { mbImage(ta, x[1], null); }));
+  });
+  row.appendChild(mbBtn('+ Note: Figure not to scale.', 'ใส่คำบรรยายใต้รูปแบบมาตรฐาน SAT', function () { mbImage(ta, '', 'Note: Figure not to scale.'); }));
+  row.appendChild(mbBtn('+ คำบรรยายเอง', 'ใส่คำบรรยายใต้รูป แล้วพิมพ์เอง', function () { mbImage(ta, '', ''); }));
+  return row;
 }
 
 function insertAtCursor(ta, str) {
