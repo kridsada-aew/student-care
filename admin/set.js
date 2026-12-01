@@ -700,7 +700,9 @@ async function showAttempts(s, msg) {
         text: '"ยกเลิกรอบ" ใช้เมื่อรอบนั้นเสียไปโดยไม่ใช่ความผิดนักเรียน เช่น เน็ตหลุดก่อนเริ่มทำ รอบจะไม่นับในคะแนนและสถิติ และนักเรียนเริ่มสอบใหม่ได้ (Mini Test ต้องยังอยู่ในช่วง season)' })),
     msg ? h('div', { class: 'msgbox ok', text: msg }) : null,
     s.mode === 'practice' ? allowanceCard(s, rows, allow) : null,
-    h('div', { class: 'toolbar' }, search),
+    h('div', { class: 'toolbar' }, search, h('span', { class: 'grow' }),
+      btn('ghost small', '⬇ CSV สรุปรายคน', function () { exportSetCsv(s, 'summary'); }),
+      btn('ghost small', '⬇ CSV รายข้อ', function () { exportSetCsv(s, 'detail'); })),
     list));
 }
 
@@ -1011,4 +1013,108 @@ async function reviewWinner(s, r, decision, note) {
   showWinners(s, decision === 'approve'
     ? 'อนุมัติแล้ว นักเรียนที่ล็อกอินจะเห็นข้อความนี้ในหน้ารายการข้อสอบ'
     : 'บันทึกแล้ว นักเรียนจะเห็นเหตุผลและแก้ไขส่งใหม่ได้');
+}
+
+/* =====================================================================
+   ส่งออก CSV ของชุดข้อสอบ (ครูเท่านั้น) — ใช้ได้ทั้งโหมดฝึกและ Mini Test
+   - ข้อมูลจาก exam_admin_export_set (อ่านอย่างเดียว บันทึกลง exam_admin_log ทุกครั้ง)
+   - 2 ไฟล์: "สรุปรายคน" (1 แถว = 1 รอบสอบ) และ "รายข้อ" (1 แถว = 1 รอบ x 1 ข้อ)
+   - ไฟล์เป็น UTF-8 พร้อม BOM เพื่อให้ Excel อ่านภาษาไทยถูก
+   - กัน CSV injection: ค่าที่ขึ้นต้นด้วย = + - @ (และไม่ใช่ตัวเลข) จะถูกใส่ ' นำหน้า
+   ===================================================================== */
+const CSV_NUM_RE = /^[+-]?(\d+(\.\d*)?|\.\d+)(\/[+-]?\d+)?$/;
+
+function csvCell(v) {
+  if (v === null || v === undefined) return '';
+  let s = String(v);
+  if (/^[=+\-@\t\r]/.test(s) && !CSV_NUM_RE.test(s)) s = "'" + s;
+  if (/[",\r\n]/.test(s)) s = '"' + s.replace(/"/g, '""') + '"';
+  return s;
+}
+
+function csvText(rows) {
+  return '\ufeff' + rows.map(function (r) { return r.map(csvCell).join(','); }).join('\r\n') + '\r\n';
+}
+
+function csvDT(iso) {   // เวลาไทย "YYYY-MM-DD HH:mm:ss"
+  if (!iso) return '';
+  try {
+    return new Intl.DateTimeFormat('sv-SE', {
+      timeZone: 'Asia/Bangkok', year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'
+    }).format(new Date(iso));
+  } catch (e) { return String(iso); }
+}
+
+function csvFileName(kind, data) {
+  const set = String((data.set && data.set.name) || 'set').replace(/[\\\/:*?"<>|\s]+/g, '_').slice(0, 60);
+  const d = csvDT(new Date().toISOString()).slice(0, 10).replace(/-/g, '');
+  return 'exam_' + (data.set && data.set.mode === 'arena' ? 'minitest' : 'practice') + '_' + set + '_' + kind + '_' + d + '.csv';
+}
+
+function csvBuildSummary(data) {
+  const isMini = data.set.mode === 'arena';
+  const head = ['ชุด', 'โหมด', 'season', 'รหัสนักเรียน', 'ชื่อ', 'รอบที่', 'สถานะ', 'เริ่มสอบ', 'ส่งเมื่อ',
+    'คะแนน', 'จำนวนข้อ', 'คะแนน %', 'เวลารวม (วินาที)', 'อันดับ (Mini Test)', 'ข้อที่ไม่ได้ตอบ',
+    'ข้ามก่อนแล้วกลับมาตอบ (ข้อ)', 'เปิดซ้ำ (ข้อ)', 'ออกจากหน้าจอ (ครั้ง)', 'เน็ตหลุด (ครั้ง)', 'เหตุผลที่ยกเลิก'];
+  const rows = [head];
+  (data.attempts || []).forEach(function (a) {
+    const st = ATT_STATUS[a.status] ? ATT_STATUS[a.status].t : a.status;
+    rows.push([
+      data.set.name, isMini ? 'Mini Test' : 'ฝึก', data.set.season_name || '',
+      a.student_id, a.name || '', a.attempt_no, st, csvDT(a.started_at), csvDT(a.submitted_at),
+      a.score, a.total, a.total ? Math.round(a.score * 1000 / a.total) / 10 : '',
+      a.total_secs, isMini ? (a.rank === null || a.rank === undefined ? '' : a.rank) : '',
+      a.blank, a.skip_return, a.revisited, a.tab_hidden, a.offline, a.void_reason || ''
+    ]);
+  });
+  return rows;
+}
+
+function csvBuildPerQuestion(data) {
+  const isMini = data.set.mode === 'arena';
+  const key = {};
+  (data.questions || []).forEach(function (q) { key[q.q_order] = (q.correct || []).join(' | '); });
+  const head = ['ชุด', 'โหมด', 'season', 'รหัสนักเรียน', 'ชื่อ', 'รอบที่', 'สถานะรอบ', 'ข้อที่',
+    'คำตอบของนักเรียน', 'เฉลย', 'ผล', 'เวลาในข้อ (วินาที)', 'เปิดข้อนี้ (ครั้ง)', 'เปลี่ยนคำตอบ (ครั้ง)',
+    'ข้ามก่อนแล้วกลับมาตอบ', 'ติดดาว'];
+  const rows = [head];
+  (data.attempts || []).forEach(function (a) {
+    const st = ATT_STATUS[a.status] ? ATT_STATUS[a.status].t : a.status;
+    (a.per_q || []).forEach(function (q) {
+      const result = q.ok ? 'ถูก' : (q.ans ? 'ผิด' : 'ว่าง');
+      rows.push([
+        data.set.name, isMini ? 'Mini Test' : 'ฝึก', data.set.season_name || '',
+        a.student_id, a.name || '', a.attempt_no, st, q.q_order,
+        q.ans, key[q.q_order] || '', result, q.secs, q.visits, q.changes,
+        q.skipped && q.ans ? 'ใช่' : 'ไม่', q.marked ? 'ใช่' : 'ไม่'
+      ]);
+    });
+  });
+  return rows;
+}
+
+function csvDownload(filename, rows) {
+  const blob = new Blob([csvText(rows)], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = filename;
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
+}
+
+async function exportSetCsv(s, kind) {   // kind: 'summary' | 'detail'
+  showBusy('กำลังเตรียมไฟล์...');
+  let data;
+  try { data = await rpc('exam_admin_export_set', { p_set_id: s.id }); }
+  catch (e) { hideBusy(); handleErr(e, 'ส่งออกไม่สำเร็จ'); return; }
+  hideBusy();
+  if (!data || !data.set) { handleErr(new Error('ไม่มีข้อมูล'), 'ส่งออกไม่สำเร็จ'); return; }
+  if (!(data.attempts || []).length) {
+    showDialog({ icon: 'ℹ️', title: 'ยังไม่มีข้อมูล', message: 'ยังไม่มีใครสอบชุดนี้ จึงไม่มีอะไรให้ส่งออก',
+      buttons: [{ text: 'ตกลง', cls: 'primary' }] });
+    return;
+  }
+  csvDownload(csvFileName(kind === 'summary' ? 'summary' : 'per_question', data),
+    kind === 'summary' ? csvBuildSummary(data) : csvBuildPerQuestion(data));
 }
