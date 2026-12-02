@@ -265,16 +265,16 @@ async function showList() {
   const sets = res.sets || [];
   LAST_SETS = sets;
   const practice = sets.filter(function (s) { return s.mode === 'practice' && s.phase === 'open'; });
-  const arena = sets.filter(function (s) { return s.mode === 'arena' && s.phase === 'open'; });
+  const arena = sets.filter(function (s) { return s.mode === 'arena' && (s.phase === 'open' || s.phase === 'upcoming'); });
   const endedPractice = sets.filter(function (s) { return s.mode === 'practice' && s.phase !== 'open'; });
-  const endedArena = sets.filter(function (s) { return s.mode !== 'practice' && s.phase !== 'open'; });
+  const endedArena = sets.filter(function (s) { return s.mode !== 'practice' && s.phase !== 'open' && s.phase !== 'upcoming'; });
 
   const mine = win ? (win.mine || []) : [];
   const board = win ? (win.board || []) : [];
   // สิ่งที่ผู้ชนะต้องทำ: ยังไม่ได้ตอบ หรือครูขอให้แก้ข้อความ (ใช้ทำจุดแดง)
   const todo = mine.filter(function (w) { return w.status === 'invited' || w.status === 'rejected'; }).length;
 
-  const openCount = practice.length + arena.length;
+  const openCount = practice.length + arena.filter(function (s) { return s.phase === 'open'; }).length;
   const doneCount = sets.reduce(function (n, x) { return n + (x.results || []).length; }, 0);
   const root = h('div', { class: 'wrap wide' },
     h('div', { class: 'topbar' }, h('a', { class: 'back', href: HOME_URL, text: '‹ กลับหน้าหลัก' })),
@@ -315,6 +315,27 @@ async function showList() {
     body.appendChild(box);
   }
 
+  // Mini Test: จัดเป็นกลุ่มตาม season (หัวข้อ = ชื่อ season) เรียงชุดตามเวลาเปิด
+  function seasonGroups(list, emptyText) {
+    if (!list.length) {
+      body.appendChild(h('div', { class: 'hint', style: 'margin:8px 4px', text: emptyText }));
+      return;
+    }
+    const by = {}, order = [];
+    list.forEach(function (s) {
+      const k = s.season_id || s.season_name || 0;
+      if (!by[k]) { by[k] = { name: s.season_name || 'Mini Test', ends: s.season_ends_at, rows: [] }; order.push(k); }
+      by[k].rows.push(s);
+    });
+    order.sort(function (a, b) { return new Date(by[a].ends || 0) - new Date(by[b].ends || 0); });
+    order.forEach(function (k) {
+      const g = by[k];
+      g.rows.sort(function (a, b) { return (new Date(a.opens_at || 0) - new Date(b.opens_at || 0)) || (a.id - b.id); });
+      body.appendChild(h('div', { class: 'sec', text: '📅 ' + g.name }));
+      body.appendChild(h('div', { class: 'sets' }, g.rows.map(function (x) { return setCard(x, true); })));
+    });
+  }
+
   function drawWinners() {
     // ผู้ชนะที่ยังต้องทำอะไรต่อ (ยังไม่ตอบ/รอครูตรวจ/ครูขอแก้/เลือกไม่ประกาศ) ส่วนที่แสดงแล้วอยู่ในกระดานด้านล่างอยู่แล้ว ไม่ต้องซ้ำ
     const needAct = mine.filter(function (w) { return w.status !== 'approved'; });
@@ -353,7 +374,7 @@ async function showList() {
       }, t.label, t.dot ? h('span', { class: 'dot', 'aria-label': 'มีรายการที่ต้องทำ' }) : null));
     });
     body.appendChild(subBar);
-    if (LIST_SUB === 'open') group(MINI_NAME + ' ที่เปิดอยู่', arena, 'ยังไม่มี ' + MINI_NAME + ' ที่เปิดอยู่');
+    if (LIST_SUB === 'open') seasonGroups(arena, 'ยังไม่มี ' + MINI_NAME + ' ที่เปิดอยู่');
     else drawWinners();
   }
 
@@ -1155,19 +1176,21 @@ function avatarOf(name) {   // อวาตาร์อัตโนมัติ�
   return AVATARS[n % AVATARS.length];
 }
 
-function setCard(s) {
+function setCard(s, inGroup) {
   const isArena = s.mode === 'arena';
   const chips = [h('span', { class: 'chip', text: '⏱ ' + s.duration_minutes + ' นาที' })];
   if (isArena) {
-    if (s.season_name) chips.push(h('span', { class: 'chip', text: '📅 ' + s.season_name }));
-    if (s.season_ends_at) chips.push(h('span', { class: 'chip', text: '🔒 ปิด ' + fmtDateTime(s.season_ends_at) }));
+    if (s.season_name && !inGroup) chips.push(h('span', { class: 'chip', text: '📅 ' + s.season_name }));
+    if (s.opens_at) chips.push(h('span', { class: 'chip', text: '🗓 เปิด ' + fmtDateTime(s.opens_at) }));
+    const closeAt = s.closes_at || s.season_ends_at;
+    if (closeAt) chips.push(h('span', { class: 'chip', text: '🔒 ปิด ' + fmtDateTime(closeAt) }));
   } else if (s.attempts_allowed !== null && s.attempts_allowed !== undefined) {
     const dots = h('span', { class: 'dots', 'aria-hidden': 'true' });
     for (let i = 0; i < s.attempts_allowed; i++) dots.appendChild(h('i', { class: i < s.attempts_used ? 'on' : '' }));
     chips.push(h('span', { class: 'chip' }, dots, 'ทำแล้ว ' + s.attempts_used + ' / ' + s.attempts_allowed + ' รอบ'));
   }
 
-  const status = { start: ['ok', 'พร้อมเริ่ม'], resume: ['warn', '⏳ ทำค้างอยู่'], done: ['done', '✓ ทำแล้ว'], closing: ['off', 'ปิดรับแล้ว'] }[s.action] || ['off', 'ปิดแล้ว'];
+  const status = { start: ['ok', 'พร้อมเริ่ม'], resume: ['warn', '⏳ ทำค้างอยู่'], done: ['done', '✓ ทำแล้ว'], closing: ['off', 'ปิดรับแล้ว'], upcoming: ['off', 'ยังไม่เปิด'] }[s.action] || ['off', 'ปิดแล้ว'];
 
   const act = h('div', { class: 'sc-act' });
   if (s.action === 'start') {
@@ -1192,7 +1215,8 @@ function setCard(s) {
         h('div', { class: 'name', text: s.name }),
         h('span', { class: 'pill ' + status[0], text: status[1] })),
       h('div', { class: 'chips' }, h('span', { class: 'chip kind' + (isArena ? ' arena' : ''), text: isArena ? MINI_NAME : 'โหมดฝึก' }), chips),
-      s.action === 'closing' ? h('div', { class: 'note', text: 'เวลาที่เหลือของ season น้อยกว่าเวลาสอบ จึงเริ่มไม่ได้แล้ว' }) : null,
+      s.action === 'closing' ? h('div', { class: 'note', text: 'เวลาที่เหลือน้อยกว่าเวลาสอบ จึงเริ่มไม่ได้แล้ว' }) : null,
+      s.action === 'upcoming' ? h('div', { class: 'note', text: 'จะเปิดให้สอบ ' + fmtDateTime(s.opens_at) }) : null,
       act.children.length ? act : null));
   return card;
 }
