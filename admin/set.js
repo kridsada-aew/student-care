@@ -114,6 +114,15 @@ function confirmDeleteSeason(s, nSets) {
   });
 }
 
+// ช่วงเวลาที่ชุด Mini Test เปิดจริง: ส่วนที่ซ้อนกันระหว่างช่วงของชุดกับช่วงของ season
+function miniWindow(x) {
+  if (!x || !x.season_id || !x.season_starts_at || !x.season_ends_at) return null;
+  const ss = new Date(x.season_starts_at).getTime(), se = new Date(x.season_ends_at).getTime();
+  const o = Math.max(new Date(x.opens_at).getTime(), ss);
+  const c = Math.min(x.closes_at ? new Date(x.closes_at).getTime() : se, se);
+  return { opens: new Date(o).toISOString(), closes: new Date(c).toISOString() };
+}
+
 async function openSeasonEditor(s) {
   showBusy('กำลังโหลด...');
   let sets;
@@ -130,6 +139,17 @@ async function openSeasonEditor(s) {
     frozen: mine.some(function (x) { return x.n_attempts_all > 0; }),   // มีคนสอบแล้ว: เพิ่ม/เอาชุดออกไม่ได้
     rendered: false
   };
+  // เวลาเปิด/ปิดของแต่ละชุด (ช่องว่าง = ตามช่วง season) แสดงค่าเฉพาะที่ตั้งเองไว้
+  base.sched = {};
+  mine.forEach(function (x) {
+    const sMs = new Date(s.starts_at).getTime(), eMs = new Date(s.ends_at).getTime();
+    const o = new Date(x.opens_at).getTime();
+    const c = x.closes_at ? new Date(x.closes_at).getTime() : null;
+    base.sched[x.id] = {
+      opens: Math.abs(o - sMs) < 60000 ? '' : toLocalInput(x.opens_at),
+      closes: (c === null || c >= eMs - 59999) ? '' : toLocalInput(x.closes_at)
+    };
+  });
   SS = Object.assign(base, s ? {
     id: s.id, locked: !!s.locked, name: s.name, starts: toLocalInput(s.starts_at), ends: toLocalInput(s.ends_at),
     slow: s.slow_factor, min: s.min_people, dirty: false
@@ -142,26 +162,43 @@ async function openSeasonEditor(s) {
 // กล่อง "ชุดข้อสอบที่ใช้ใน season นี้" (chips + ตัวเลือกเพิ่มชุด)
 function seasonSetsBox() {
   const ss = SS;
+  if (!ss.sched) ss.sched = {};
   const readOnly = ss.locked || ss.frozen;
   const byId = {};
   ss.pool.forEach(function (x) { byId[x.id] = x; });
 
-  const chips = h('div', { style: 'display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 10px' });
+  const chips = h('div', { style: 'display:flex;flex-direction:column;gap:10px;margin:6px 0 10px' });
   if (!ss.setIds.length) {
     chips.appendChild(h('div', { class: 'hint', text: 'ยังไม่ได้เลือกชุด นักเรียนจะยังไม่เห็นข้อสอบของ season นี้' }));
   }
   ss.setIds.forEach(function (id) {
     const x = byId[id];
     if (!x) return;
+    if (!ss.sched[id]) ss.sched[id] = { opens: '', closes: '' };
+    const sc = ss.sched[id];
+    const hasAtt = x.n_attempts_all > 0;
     const rm = h('button', { type: 'button', 'aria-label': 'เอา ' + x.name + ' ออก', text: '×',
       style: 'border:0;background:transparent;font-size:18px;line-height:1;padding:0 2px;cursor:' + (readOnly ? 'default' : 'pointer') });
     rm.disabled = readOnly;
     rm.onclick = function () {
       ss.setIds = ss.setIds.filter(function (v) { return v !== id; });
+      delete ss.sched[id];
       ss.dirty = true; renderSeasonEditor();
     };
-    chips.appendChild(h('span', { class: 'tag', style: 'display:inline-flex;align-items:center;gap:6px;padding:6px 10px' },
-      h('span', { text: x.name + ' · ' + x.duration_minutes + ' นาที · ' + x.n_questions + ' ข้อ' }), rm));
+    const opens = dtInput(sc.opens, function (v) { sc.opens = v; ss.dirty = true; });
+    const closes = dtInput(sc.closes, function (v) { sc.closes = v; ss.dirty = true; });
+    if (ss.locked) { opens.disabled = closes.disabled = true; }
+    if (hasAtt) { opens.disabled = true; }
+    chips.appendChild(h('div', { style: 'border:1px solid #e2e8f0;border-radius:12px;padding:10px 12px' },
+      h('div', { style: 'display:flex;align-items:center;justify-content:space-between;gap:8px' },
+        h('b', { text: x.name }),
+        h('span', { class: 'hint', text: x.duration_minutes + ' นาที · ' + x.n_questions + ' ข้อ' }), rm),
+      h('div', { style: 'display:flex;flex-wrap:wrap;gap:10px;margin-top:8px;align-items:center' },
+        h('label', { class: 'hint', text: 'เปิด' }), opens,
+        h('label', { class: 'hint', text: 'ปิด' }), closes),
+      h('div', { class: 'hint', style: 'margin-top:4px', text: hasAtt
+        ? 'มีคนสอบชุดนี้แล้ว: เลื่อนเวลาเปิดไม่ได้ และร่นเวลาปิดไม่ได้ (ขยายได้)'
+        : 'เว้นว่าง = ตามช่วง season (เปิดตั้งแต่วันเริ่ม ปิดที่วันจบ) เวลาปิด = เวลาที่ทุกคนต้องทำเสร็จ' })));
   });
 
   const box = h('div', null, chips);
@@ -178,6 +215,7 @@ function seasonSetsBox() {
     const add = btn('ghost small', '+ เพิ่มชุด', function () {
       if (!sel.value) return;
       ss.setIds.push(Number(sel.value));
+      ss.sched[Number(sel.value)] = { opens: '', closes: '' };
       ss.dirty = true; renderSeasonEditor();
     });
     box.appendChild(h('div', { class: 'toolbar' }, sel, add));
@@ -206,7 +244,11 @@ function renderSeasonEditor() {
       await rpc('exam_admin_save_season', {
         p_season_id: ss.id, p_name: ss.name.trim(), p_starts: fromLocalInput(ss.starts),
         p_ends: fromLocalInput(ss.ends), p_slow: Number(ss.slow), p_min: Number(ss.min),
-        p_set_ids: ss.setIds
+        p_set_ids: ss.setIds,
+        p_set_schedule: ss.setIds.map(function (id) {
+          const sc = ss.sched[id] || { opens: '', closes: '' };
+          return { id: id, opens_at: sc.opens ? fromLocalInput(sc.opens) : null, closes_at: sc.closes ? fromLocalInput(sc.closes) : null };
+        })
       });
     } catch (e) {
       hideBusy();
@@ -234,7 +276,7 @@ function renderSeasonEditor() {
       formRow('ชื่อ season', name),
       formRow('ชุดข้อสอบที่ใช้', seasonSetsBox(),
         ss.frozen ? 'มีคนสอบใน season นี้แล้ว เพิ่มหรือเอาชุดออกไม่ได้ (อันดับรวมต้องสอบครบทุกชุด)'
-                  : 'นักเรียนจะเห็นชุด Mini Test ก็ต่อเมื่อชุดนั้นอยู่ใน season ที่เปิดอยู่ (หนึ่งชุดอยู่ได้ season เดียว)'),
+                  : 'นักเรียนเห็นชุดนี้เมื่อชุดอยู่ใน season แล้ว ตั้งวัน-เวลาเปิด/ปิดของแต่ละชุดแยกกันได้ (เช่น Test A วันพุธ, Test B วันพฤหัส) ชุดหนึ่งอยู่ได้ season เดียว'),
       formRow('วันเริ่ม (เวลาไทย)', starts, 'นักเรียนเริ่มสอบชุด Mini Test ของ season นี้ได้ตั้งแต่เวลานี้'),
       formRow('วันจบ (เวลาไทย)', ends, 'ระบบไม่ให้เริ่มสอบถ้าเวลาที่เหลือของ season น้อยกว่าเวลาสอบของชุด (ทุกรอบจบก่อน season จบ)'),
       formRow('ป้าย "ข้อนี้กินเวลานานเกิน X เท่า" ค่า X', slow, 'เทียบกับเวลาเฉลี่ยของคนที่ตอบถูกข้อนั้น (ค่าเริ่มต้น 2)'),
@@ -250,10 +292,17 @@ function validateSeason() {
   if (!ss.name.trim()) return 'กรุณาตั้งชื่อ season';
   if (!ss.starts || !ss.ends) return 'กรุณาระบุวันเริ่มและวันจบ';
   if (fromLocalInput(ss.ends) <= fromLocalInput(ss.starts)) return 'วันจบต้องหลังวันเริ่ม';
-  const maxDur = ss.pool.filter(function (x) { return ss.setIds.indexOf(x.id) >= 0; })
-    .reduce(function (m, x) { return Math.max(m, x.duration_minutes); }, 0);
-  if (maxDur && new Date(fromLocalInput(ss.ends)).getTime() - new Date(fromLocalInput(ss.starts)).getTime() < maxDur * 60000) {
-    return 'ช่วง season สั้นกว่าเวลาสอบของชุดที่เลือก (' + maxDur + ' นาที)';
+  const sMs = new Date(fromLocalInput(ss.starts)).getTime(), eMs = new Date(fromLocalInput(ss.ends)).getTime();
+  for (let k = 0; k < ss.setIds.length; k++) {
+    const x = ss.pool.filter(function (v) { return v.id === ss.setIds[k]; })[0];
+    const sc = ss.sched[ss.setIds[k]] || { opens: '', closes: '' };
+    if (!x) continue;
+    const o = sc.opens ? new Date(fromLocalInput(sc.opens)).getTime() : sMs;
+    const c = sc.closes ? new Date(fromLocalInput(sc.closes)).getTime() : eMs;
+    if (o < sMs) return 'เวลาเปิดของ ' + x.name + ' ต้องไม่ก่อนวันเริ่ม season';
+    if (c > eMs) return 'เวลาปิดของ ' + x.name + ' ต้องไม่เลยวันจบ season';
+    if (c <= o) return 'เวลาปิดของ ' + x.name + ' ต้องหลังเวลาเปิด';
+    if (c - o < x.duration_minutes * 60000) return 'ช่วงเวลาของ ' + x.name + ' สั้นกว่าเวลาสอบ (' + x.duration_minutes + ' นาที)';
   }
   const slow = Number(ss.slow), min = Number(ss.min);
   if (!(slow > 1) || slow > 20) return 'เกณฑ์ป้ายกินเวลาต้องมากกว่า 1 เท่า (และไม่เกิน 20)';
@@ -281,7 +330,7 @@ function setCard(s, inGroup) {
       h('div', { class: 'qsnip', text: s.name }),
       isMini
         ? h('div', { class: 'hint', text: s.season_id
-            ? 'เปิดตาม season: ' + fmtDT(s.season_starts_at) + '  ถึง  ' + fmtDT(s.season_ends_at)
+            ? 'เปิด ' + fmtDT(miniWindow(s).opens) + '  ถึง  ' + fmtDT(miniWindow(s).closes)
             : 'ยังไม่ผูก season — นักเรียนยังไม่เห็นชุดนี้ (ไปเลือกชุดนี้ที่แท็บ Season)' })
         : h('div', { class: 'hint', text: 'เปิด ' + fmtDT(s.opens_at) + (s.closes_at ? '  ปิด ' + fmtDT(s.closes_at) : '  (ไม่กำหนดวันปิด)') }),
       h('div', { class: 'qmeta' },
@@ -407,7 +456,9 @@ async function openSetEditor(id, msg, copyFromId, newMode) {
       const info = (listRows || []).filter(function (x) { return x.id === id; })[0];
       if (info) {
         se.nAttempts = info.n_attempts; se.nAll = info.n_attempts_all;
-        se.seasonName = info.season_name; se.seasonStart = info.season_starts_at; se.seasonEnd = info.season_ends_at;
+        se.seasonName = info.season_name;
+        const w = miniWindow(info);
+        se.winOpens = w ? w.opens : null; se.winCloses = w ? w.closes : null;
       }
     } else {
       se.name = se.name + ' (สำเนา)';
@@ -486,7 +537,7 @@ function renderSetEditor() {
         ? h('span', { class: 'tag', text: se.seasonName || ('#' + se.seasonId) })
         : h('span', { class: 'tag mini', text: 'ยังไม่ผูก season' })),
       se.seasonId
-        ? 'เปิดตามช่วงเวลาของ season: ' + fmtDT(se.seasonStart) + '  ถึง  ' + fmtDT(se.seasonEnd) + ' (เปลี่ยนที่แท็บ Season)'
+        ? 'เปิด ' + fmtDT(se.winOpens) + '  ถึง  ' + fmtDT(se.winCloses) + ' (ตั้งวัน-เวลาของแต่ละชุดที่แท็บ Season)'
         : 'นักเรียนยังไม่เห็นชุดนี้ ไปที่แท็บ Season แล้วเลือกชุดนี้เข้า season ก่อน');
   }
 
