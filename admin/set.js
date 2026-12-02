@@ -100,7 +100,7 @@ async function showSeasons(msg) {
 function confirmDeleteSeason(s, nSets) {
   showDialog({
     icon: '🗑️', title: 'ลบ season',
-    message: 'ลบ season "' + s.name + '" ?' + (nSets ? '\n\nมีชุดข้อสอบ ' + nSets + ' ชุดใช้อยู่ ลบไม่ได้' : ''),
+    message: 'ลบ season "' + s.name + '" ?' + (nSets ? '\n\nชุดข้อสอบ ' + nSets + ' ชุดในนี้จะกลับไปเป็น "ยังไม่ผูก season" (ไม่ถูกลบ และนักเรียนจะไม่เห็นจนกว่าจะเลือกเข้า season ใหม่)\nถ้ามีคนสอบใน season นี้แล้ว จะลบไม่ได้' : ''),
     buttons: [
       { text: 'ไม่ลบ', cls: 'ghost', focus: true },
       { text: 'ลบ', cls: 'danger', onClick: async function () {
@@ -114,14 +114,75 @@ function confirmDeleteSeason(s, nSets) {
   });
 }
 
-function openSeasonEditor(s) {
-  SS = s ? {
+async function openSeasonEditor(s) {
+  showBusy('กำลังโหลด...');
+  let sets;
+  try { sets = await rpc('exam_admin_list_sets', {}); }
+  catch (e) { hideBusy(); handleErr(e, 'โหลดรายการชุดข้อสอบไม่สำเร็จ'); return; }
+  hideBusy();
+  // ชุด Mini Test ที่เลือกเข้า season นี้ได้: ยังไม่ผูก season ใด หรือผูกกับ season นี้อยู่แล้ว
+  const pool = (sets || []).filter(function (x) {
+    return x.mode === 'arena' && (x.season_id === null || (s && x.season_id === s.id));
+  });
+  const mine = s ? pool.filter(function (x) { return x.season_id === s.id; }) : [];
+  const base = {
+    pool: pool, setIds: mine.map(function (x) { return x.id; }),
+    frozen: mine.some(function (x) { return x.n_attempts_all > 0; }),   // มีคนสอบแล้ว: เพิ่ม/เอาชุดออกไม่ได้
+    rendered: false
+  };
+  SS = Object.assign(base, s ? {
     id: s.id, locked: !!s.locked, name: s.name, starts: toLocalInput(s.starts_at), ends: toLocalInput(s.ends_at),
     slow: s.slow_factor, min: s.min_people, dirty: false
   } : {
     id: null, locked: false, name: '', starts: toLocalInput(new Date().toISOString()), ends: '', slow: 2, min: 5, dirty: false
-  };
+  });
   renderSeasonEditor();
+}
+
+// กล่อง "ชุดข้อสอบที่ใช้ใน season นี้" (chips + ตัวเลือกเพิ่มชุด)
+function seasonSetsBox() {
+  const ss = SS;
+  const readOnly = ss.locked || ss.frozen;
+  const byId = {};
+  ss.pool.forEach(function (x) { byId[x.id] = x; });
+
+  const chips = h('div', { style: 'display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 10px' });
+  if (!ss.setIds.length) {
+    chips.appendChild(h('div', { class: 'hint', text: 'ยังไม่ได้เลือกชุด นักเรียนจะยังไม่เห็นข้อสอบของ season นี้' }));
+  }
+  ss.setIds.forEach(function (id) {
+    const x = byId[id];
+    if (!x) return;
+    const rm = h('button', { type: 'button', 'aria-label': 'เอา ' + x.name + ' ออก', text: '×',
+      style: 'border:0;background:transparent;font-size:18px;line-height:1;padding:0 2px;cursor:' + (readOnly ? 'default' : 'pointer') });
+    rm.disabled = readOnly;
+    rm.onclick = function () {
+      ss.setIds = ss.setIds.filter(function (v) { return v !== id; });
+      ss.dirty = true; renderSeasonEditor();
+    };
+    chips.appendChild(h('span', { class: 'tag', style: 'display:inline-flex;align-items:center;gap:6px;padding:6px 10px' },
+      h('span', { text: x.name + ' · ' + x.duration_minutes + ' นาที · ' + x.n_questions + ' ข้อ' }), rm));
+  });
+
+  const box = h('div', null, chips);
+  if (!readOnly) {
+    const free = ss.pool.filter(function (x) { return ss.setIds.indexOf(x.id) < 0; });
+    const sel = h('select', { 'aria-label': 'เลือกชุดข้อสอบ' },
+      [h('option', { value: '', text: free.length ? '(เลือกชุดที่จะเพิ่ม)' : '(ไม่มีชุด Mini Test ที่ว่างอยู่)' })].concat(
+        free.map(function (x) {
+          const o = h('option', { value: String(x.id),
+            text: x.name + ' · ' + x.duration_minutes + ' นาที · ' + (x.n_questions ? x.n_questions + ' ข้อ' : 'ยังไม่มีข้อ') });
+          if (!x.n_questions) o.disabled = true;
+          return o;
+        })));
+    const add = btn('ghost small', '+ เพิ่มชุด', function () {
+      if (!sel.value) return;
+      ss.setIds.push(Number(sel.value));
+      ss.dirty = true; renderSeasonEditor();
+    });
+    box.appendChild(h('div', { class: 'toolbar' }, sel, add));
+  }
+  return box;
 }
 
 function renderSeasonEditor() {
@@ -144,7 +205,8 @@ function renderSeasonEditor() {
     try {
       await rpc('exam_admin_save_season', {
         p_season_id: ss.id, p_name: ss.name.trim(), p_starts: fromLocalInput(ss.starts),
-        p_ends: fromLocalInput(ss.ends), p_slow: Number(ss.slow), p_min: Number(ss.min)
+        p_ends: fromLocalInput(ss.ends), p_slow: Number(ss.slow), p_min: Number(ss.min),
+        p_set_ids: ss.setIds
       });
     } catch (e) {
       hideBusy();
@@ -170,13 +232,17 @@ function renderSeasonEditor() {
       h('h3', { text: ss.id ? 'แก้ season #' + ss.id : 'สร้าง season ใหม่' }),
       dis ? h('div', { class: 'msgbox info', text: 'season นี้ล็อกผลแล้ว แก้ไขไม่ได้' }) : null,
       formRow('ชื่อ season', name),
+      formRow('ชุดข้อสอบที่ใช้', seasonSetsBox(),
+        ss.frozen ? 'มีคนสอบใน season นี้แล้ว เพิ่มหรือเอาชุดออกไม่ได้ (อันดับรวมต้องสอบครบทุกชุด)'
+                  : 'นักเรียนจะเห็นชุด Mini Test ก็ต่อเมื่อชุดนั้นอยู่ใน season ที่เปิดอยู่ (หนึ่งชุดอยู่ได้ season เดียว)'),
       formRow('วันเริ่ม (เวลาไทย)', starts, 'นักเรียนเริ่มสอบชุด Mini Test ของ season นี้ได้ตั้งแต่เวลานี้'),
       formRow('วันจบ (เวลาไทย)', ends, 'ระบบไม่ให้เริ่มสอบถ้าเวลาที่เหลือของ season น้อยกว่าเวลาสอบของชุด (ทุกรอบจบก่อน season จบ)'),
       formRow('ป้าย "ข้อนี้กินเวลานานเกิน X เท่า" ค่า X', slow, 'เทียบกับเวลาเฉลี่ยของคนที่ตอบถูกข้อนั้น (ค่าเริ่มต้น 2)'),
       formRow('จำนวนคนขั้นต่ำก่อนแสดงสถิติ', min, 'ต่ำกว่านี้จะไม่แสดงเวลาเฉลี่ย ป้ายกินเวลา และเปอร์เซ็นไทล์ (ค่าเริ่มต้น 5)'),
       ss.id ? h('div', { class: 'hint', style: 'margin-top:8px', text: 'ถ้ามีคนสอบใน season นี้แล้ว จะเปลี่ยนวันเริ่มหรือร่นวันจบไม่ได้ (ขยายวันจบออกไปได้) ส่วนเกณฑ์ป้ายกินเวลาและจำนวนคนขั้นต่ำเปลี่ยนได้ และมีผลกับการแสดงผลของรอบที่ผ่านมาด้วย' }) : null),
     msg,
-    dis ? null : h('div', { class: 'savebar' }, save)));
+    dis ? null : h('div', { class: 'savebar' }, save)), !!ss.rendered);
+  ss.rendered = true;
 }
 
 function validateSeason() {
@@ -184,6 +250,11 @@ function validateSeason() {
   if (!ss.name.trim()) return 'กรุณาตั้งชื่อ season';
   if (!ss.starts || !ss.ends) return 'กรุณาระบุวันเริ่มและวันจบ';
   if (fromLocalInput(ss.ends) <= fromLocalInput(ss.starts)) return 'วันจบต้องหลังวันเริ่ม';
+  const maxDur = ss.pool.filter(function (x) { return ss.setIds.indexOf(x.id) >= 0; })
+    .reduce(function (m, x) { return Math.max(m, x.duration_minutes); }, 0);
+  if (maxDur && new Date(fromLocalInput(ss.ends)).getTime() - new Date(fromLocalInput(ss.starts)).getTime() < maxDur * 60000) {
+    return 'ช่วง season สั้นกว่าเวลาสอบของชุดที่เลือก (' + maxDur + ' นาที)';
+  }
   const slow = Number(ss.slow), min = Number(ss.min);
   if (!(slow > 1) || slow > 20) return 'เกณฑ์ป้ายกินเวลาต้องมากกว่า 1 เท่า (และไม่เกิน 20)';
   if (!(min >= 1) || min > 1000 || Math.floor(min) !== min) return 'จำนวนคนขั้นต่ำต้องเป็นจำนวนเต็ม 1 ถึง 1000';
@@ -208,10 +279,15 @@ function setCard(s, inGroup) {
     h('div', { class: 'qid', text: '#' + s.id }),
     h('div', { class: 'qmain' },
       h('div', { class: 'qsnip', text: s.name }),
-      h('div', { class: 'hint', text: 'เปิด ' + fmtDT(s.opens_at) + (s.closes_at ? '  ปิด ' + fmtDT(s.closes_at) : '  (ไม่กำหนดวันปิด)') }),
+      isMini
+        ? h('div', { class: 'hint', text: s.season_id
+            ? 'เปิดตาม season: ' + fmtDT(s.season_starts_at) + '  ถึง  ' + fmtDT(s.season_ends_at)
+            : 'ยังไม่ผูก season — นักเรียนยังไม่เห็นชุดนี้ (ไปเลือกชุดนี้ที่แท็บ Season)' })
+        : h('div', { class: 'hint', text: 'เปิด ' + fmtDT(s.opens_at) + (s.closes_at ? '  ปิด ' + fmtDT(s.closes_at) : '  (ไม่กำหนดวันปิด)') }),
       h('div', { class: 'qmeta' },
         h('span', { class: 'tag gray', text: s.duration_minutes + ' นาที' }),
         h('span', { class: 'tag gray', text: s.n_questions + ' ข้อ' }),
+        isMini && !s.season_id ? h('span', { class: 'tag mini', text: 'ยังไม่ผูก season' }) : null,
         isMini && !inGroup && s.season_name ? h('span', { class: 'tag gray', text: 'Season: ' + s.season_name }) : null,
         !isMini ? h('span', { class: 'tag gray', text: 'ฝึกได้ ' + s.practice_attempts_allowed + ' รอบ' }) : null,
         s.n_attempts_all > 0 ? h('span', { class: 'tag', text: 'มีคนสอบแล้ว ' + s.n_attempts + ' รอบ' }) : null,
@@ -243,12 +319,16 @@ function drawSets() {
     const groups = [];
     const idx = {};
     list.forEach(function (r) {
-      const k = r.season_name || '(ไม่ระบุ season)';
-      if (idx[k] === undefined) { idx[k] = groups.length; groups.push({ name: k, rows: [] }); }
+      const k = r.season_id ? 's' + r.season_id : 'none';
+      if (idx[k] === undefined) {
+        idx[k] = groups.length;
+        groups.push({ name: r.season_id ? 'Season: ' + r.season_name : 'ยังไม่ผูก season (นักเรียนยังไม่เห็น)', none: !r.season_id, rows: [] });
+      }
       groups[idx[k]].rows.push(r);
     });
+    groups.sort(function (a, b) { return (a.none ? 0 : 1) - (b.none ? 0 : 1); });   // กลุ่มที่ยังไม่ผูก season ขึ้นก่อน
     groups.forEach(function (g) {
-      body.appendChild(h('div', { class: 'hint', style: 'margin:18px 4px 0;font-weight:700', text: 'Season: ' + g.name + '  •  ' + g.rows.length + ' ชุด' }));
+      body.appendChild(h('div', { class: 'hint', style: 'margin:18px 4px 0;font-weight:700', text: g.name + '  •  ' + g.rows.length + ' ชุด' }));
       g.rows.forEach(function (r) { body.appendChild(setCard(r, true)); });
     });
   } else {
@@ -295,9 +375,8 @@ function blankSet() {
 async function openSetEditor(id, msg, copyFromId, newMode) {
   showBusy('กำลังโหลด...');
   const srcId = id || copyFromId || null;
-  let seasons, setRows, listRows, vers = [];
+  let setRows, listRows, vers = [];
   try {
-    seasons = await api('GET', 'exam_seasons?select=id,name,starts_at,ends_at,locked&order=starts_at.desc');
     if (srcId) {
       setRows = await api('GET', 'exam_sets?id=eq.' + encodeURIComponent(srcId) +
         '&select=*,exam_set_questions(q_order,question_version_id,exam_question_versions(id,version_no,qtype,body,question_id))' +
@@ -308,13 +387,12 @@ async function openSetEditor(id, msg, copyFromId, newMode) {
 
   const se = blankSet();
   if (!srcId && newMode) se.mode = newMode;   // สร้างใหม่จากแท็บไหน ใช้โหมดของแท็บนั้นเป็นค่าเริ่มต้น
-  se.seasons = seasons || [];
   if (srcId) {
     if (!setRows || !setRows.length) { hideBusy(); handleErr(new Error('ไม่พบชุดข้อสอบนี้'), 'โหลดไม่สำเร็จ'); return; }
     const r = setRows[0];
     se.mode = r.mode;
     se.name = r.name;
-    se.seasonId = r.season_id;
+    se.seasonId = id ? r.season_id : null;    // ทำสำเนา = ชุดใหม่ ยังไม่ผูก season
     se.duration = r.duration_minutes;
     se.opens = toLocalInput(r.opens_at);
     se.closes = toLocalInput(r.closes_at);
@@ -327,7 +405,10 @@ async function openSetEditor(id, msg, copyFromId, newMode) {
     if (id) {
       se.id = id;
       const info = (listRows || []).filter(function (x) { return x.id === id; })[0];
-      if (info) { se.nAttempts = info.n_attempts; se.nAll = info.n_attempts_all; }
+      if (info) {
+        se.nAttempts = info.n_attempts; se.nAll = info.n_attempts_all;
+        se.seasonName = info.season_name; se.seasonStart = info.season_starts_at; se.seasonEnd = info.season_ends_at;
+      }
     } else {
       se.name = se.name + ' (สำเนา)';
       se.dirty = true;
@@ -386,7 +467,7 @@ function renderSetEditor() {
     };
     modeBox = h('div', null,
       h('div', { class: 'pools' }, mk('practice', 'ชุดฝึก', 'ทำได้หลายรอบ ไม่มีอันดับ'),
-        mk('arena', 'ชุด ' + MINI_NAME, 'ผูกกับ season สอบได้ 1 ครั้ง มีสถิติ')),
+        mk('arena', 'ชุด ' + MINI_NAME, 'สอบได้ 1 ครั้ง มีสถิติ (นักเรียนเห็นเมื่อถูกเลือกเข้า season)')),
       h('div', { class: 'hint', style: 'margin-top:6px', text: '⚠ เลือกแล้วเปลี่ยนทีหลังไม่ได้' }));
   } else {
     modeBox = h('div', null,
@@ -400,14 +481,13 @@ function renderSetEditor() {
 
   let seasonField = null;
   if (isMini) {
-    const sel = h('select', { 'aria-label': 'season' }, [h('option', { value: '', text: '(เลือก season)' })].concat(
-      se.seasons.map(function (s) {
-        return h('option', { value: String(s.id), text: s.name + (s.locked ? ' (ล็อกแล้ว)' : '') });
-      })));
-    sel.value = se.seasonId ? String(se.seasonId) : '';
-    sel.onchange = function () { se.seasonId = sel.value ? Number(sel.value) : null; dirty(); };
-    if (locked) sel.disabled = true;
-    seasonField = formRow('Season', sel, se.seasons.length ? (locked ? 'ชุดนี้มีคนสอบแล้ว เปลี่ยน season ไม่ได้' : null) : 'ยังไม่มี season ไปสร้างที่แท็บ Season ก่อน');
+    seasonField = formRow('Season',
+      h('div', null, se.seasonId
+        ? h('span', { class: 'tag', text: se.seasonName || ('#' + se.seasonId) })
+        : h('span', { class: 'tag mini', text: 'ยังไม่ผูก season' })),
+      se.seasonId
+        ? 'เปิดตามช่วงเวลาของ season: ' + fmtDT(se.seasonStart) + '  ถึง  ' + fmtDT(se.seasonEnd) + ' (เปลี่ยนที่แท็บ Season)'
+        : 'นักเรียนยังไม่เห็นชุดนี้ ไปที่แท็บ Season แล้วเลือกชุดนี้เข้า season ก่อน');
   }
 
   const duration = numInput(se.duration, 1, 600, 1, function (v) { se.duration = v; dirty(); });
@@ -457,13 +537,13 @@ function renderSetEditor() {
     h('div', { class: 'topbar' }, back, h('div', { class: 'who', text: 'เข้าสู่ระบบ: ' + (SESS ? SESS.user.email : '') })),
     h('div', { class: 'card', style: 'margin-top:12px' },
       h('h3', { text: isNew ? 'สร้างชุดข้อสอบ' : 'แก้ชุด #' + se.id }),
-      locked ? h('div', { class: 'msgbox info', text: 'ชุดนี้มีคนสอบแล้ว (' + se.nAttempts + ' รอบ) แก้รายการข้อ เวลาสอบ และ season ไม่ได้ เพื่อให้คะแนนและอันดับเทียบกันได้ ถ้าต้องการเปลี่ยน ให้ "ทำสำเนา" เป็นชุดใหม่ ส่วนชื่อ วันเปิด/ปิด และจำนวนรอบฝึก ยังแก้ได้' }) : null,
+      locked ? h('div', { class: 'msgbox info', text: 'ชุดนี้มีคนสอบแล้ว (' + se.nAttempts + ' รอบ) แก้รายการข้อและเวลาสอบไม่ได้ เพื่อให้คะแนนและอันดับเทียบกันได้ ถ้าต้องการเปลี่ยน ให้ "ทำสำเนา" เป็นชุดใหม่ ส่วนชื่อ' + (isMini ? '' : ' วันเปิด/ปิด และจำนวนรอบฝึก') + ' ยังแก้ได้' }) : null,
       formRow('โหมด', modeBox),
       formRow('ชื่อชุด', name),
       seasonField,
       formRow('เวลาสอบ (นาที)', duration, locked ? 'ชุดนี้มีคนสอบแล้ว เปลี่ยนเวลาสอบไม่ได้ (ถ้าต้องการ ให้ทำสำเนาเป็นชุดใหม่)' : 'Digital SAT Math แต่ละ module = 35 นาที'),
-      formRow('วันเปิด (เวลาไทย)', opens),
-      formRow('วันปิด (เวลาไทย, ไม่บังคับ)', closes, 'เว้นว่างไว้ = ไม่ปิด'),
+      isMini ? null : formRow('วันเปิด (เวลาไทย)', opens),
+      isMini ? null : formRow('วันปิด (เวลาไทย, ไม่บังคับ)', closes, 'เว้นว่างไว้ = ไม่ปิด'),
       allowed ? formRow('จำนวนรอบฝึกที่ทำได้', allowed, 'ครูปลดล็อกเพิ่มรายคนได้ภายหลัง (ค่าเริ่มต้น 3)') : null),
     h('div', { class: 'card' },
       h('h3', { text: 'ข้อในชุด (' + se.items.length + ' ข้อ) — ' + (isMini ? 'เลือกได้เฉพาะข้อ ' + MINI_NAME : 'เลือกได้เฉพาะข้อฝึก') }),
@@ -487,12 +567,11 @@ function moveItem(i, d) {
 function validateSet() {
   const se = SE;
   if (!se.name.trim()) return 'กรุณาตั้งชื่อชุด';
-  if (se.mode === 'arena' && !se.seasonId) return 'ชุด ' + MINI_NAME + ' ต้องเลือก season';
   const d = Number(se.duration);
   if (!(d >= 1) || d > 600 || Math.floor(d) !== d) return 'เวลาสอบต้องเป็นจำนวนเต็ม 1 ถึง 600 นาที';
-  if (!se.opens) return 'กรุณาระบุวันเปิด';
-  if (se.closes && fromLocalInput(se.closes) <= fromLocalInput(se.opens)) return 'วันปิดต้องหลังวันเปิด';
   if (se.mode === 'practice') {
+    if (!se.opens) return 'กรุณาระบุวันเปิด';
+    if (se.closes && fromLocalInput(se.closes) <= fromLocalInput(se.opens)) return 'วันปิดต้องหลังวันเปิด';
     const a = Number(se.allowed);
     if (!(a >= 0) || a > 100 || Math.floor(a) !== a) return 'จำนวนรอบฝึกต้องเป็นจำนวนเต็ม 0 ถึง 100';
   }
@@ -514,8 +593,10 @@ async function saveSet(forceEmpty) {
   try {
     res = await rpc('exam_admin_save_set', {
       p_set_id: se.id, p_name: se.name.trim(), p_mode: se.id === null ? se.mode : null,
-      p_season_id: se.mode === 'arena' ? se.seasonId : null,
-      p_duration: Number(se.duration), p_opens_at: fromLocalInput(se.opens), p_closes_at: fromLocalInput(se.closes),
+      p_season_id: null,    // ผูก season ทำที่หน้า Season เท่านั้น (ฝั่งฐานข้อมูลคงค่าเดิมไว้)
+      p_duration: Number(se.duration),
+      p_opens_at: se.mode === 'practice' ? fromLocalInput(se.opens) : null,
+      p_closes_at: se.mode === 'practice' ? fromLocalInput(se.closes) : null,
       p_allowed: se.mode === 'practice' ? Number(se.allowed) : 0,
       p_version_ids: se.items.map(function (i) { return i.qv; })
     });
