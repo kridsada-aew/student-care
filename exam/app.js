@@ -345,7 +345,7 @@ async function showList() {
     }
     body.appendChild(h('div', { class: 'sec', text: 'ผู้ชนะ ' + MINI_NAME + ' ประจำ season' }));
     if (board.length) body.appendChild(h('div', { class: 'sets' }, winnerBoardCards(board, mine, sets)));
-    else body.appendChild(h('div', { class: 'hint', style: 'margin:8px 4px', text: 'ยังไม่มีการประกาศผู้ชนะ จะแสดงเมื่อครูล็อกผล season และอนุมัติข้อความของผู้ชนะ' }));
+    else body.appendChild(h('div', { class: 'hint', style: 'margin:8px 4px', text: 'ยังไม่มีการประกาศผู้ชนะ จะแสดงทันทีเมื่อ season จบเวลา' }));
     const onBoard = {};
     board.forEach(function (r) { onBoard[r.season_name + '||' + r.set_name] = true; });
     group('ผลของฉัน (ชุดที่ยังไม่มีการประกาศผู้ชนะ)', endedArena.filter(function (x) {
@@ -424,27 +424,35 @@ function winnerMineCard(w) {
   function write(label) { return btn('primary small', label, function () { openWinnerForm(w); }); }
   function decline(label) { return btn('ghost small', label, function () { askDeclineWinner(w); }); }
 
+  function clearBtn(label) { return btn('ghost small', label, function () { askClearMessage(w); }); }
+  const hideBtn = function () { return decline('ซ่อนอันดับของฉัน'); };
+
   if (w.status === 'invited') {
-    card.appendChild(h('div', { class: 'note', text: 'เขียนข้อความสั้นๆ ถึงเพื่อนๆ ได้ เช่น คณะที่อยากเข้า หรือคติประจำใจ ครูจะตรวจก่อนแสดง เพื่อนที่ทำชุดเดียวกันจะย้อนดูการสอบของคุณได้ (คะแนน เวลา คำตอบที่เลือก ลำดับการทำข้อสอบ) คู่กับชื่อเล่น หรือจะเลือกไม่ประกาศก็ได้' }));
+    card.appendChild(h('div', { class: 'note', text: '✅ อันดับของคุณแสดงให้เพื่อนๆ เห็นแล้ว (แบบไม่ระบุชื่อ) เพื่อนที่ทำชุดเดียวกันย้อนดูการสอบของคุณได้ ถ้าอยากเพิ่มชื่อเล่น คณะ หรือคำคม เขียนทีหลังได้ ครูจะตรวจเฉพาะข้อความ' }));
     acts.appendChild(write('เขียนข้อความ'));
-    acts.appendChild(decline('ไม่ประสงค์ประกาศ'));
+    acts.appendChild(hideBtn());
   } else if (w.status === 'pending') {
-    card.appendChild(h('div', { class: 'note', text: '⏳ ส่งแล้ว รอครูตรวจ' }));
+    card.appendChild(h('div', { class: 'note', text: '⏳ ส่งข้อความแล้ว รอครูตรวจ (ระหว่างนี้อันดับของคุณแสดงแบบไม่ระบุชื่อ)' }));
     card.appendChild(winnerPreview(w));
     acts.appendChild(write('แก้ไขข้อความ'));
-    acts.appendChild(decline('ไม่ประสงค์ประกาศ'));
+    acts.appendChild(clearBtn('ลบข้อความ'));
+    acts.appendChild(hideBtn());
   } else if (w.status === 'approved') {
-    card.appendChild(h('div', { class: 'note', text: '✅ แสดงให้เพื่อนๆ เห็นแล้ว' }));
+    card.appendChild(h('div', { class: 'note', text: '✅ ข้อความของคุณแสดงให้เพื่อนๆ เห็นแล้ว' }));
     card.appendChild(winnerPreview(w));
-    acts.appendChild(decline('ถอนการประกาศ'));
+    acts.appendChild(write('แก้ไขข้อความ'));
+    acts.appendChild(clearBtn('ลบข้อความ'));
+    acts.appendChild(hideBtn());
   } else if (w.status === 'rejected') {
-    card.appendChild(h('div', { class: 'note', text: 'ครูขอให้แก้ไขข้อความ' + (w.review_note ? ': ' + w.review_note : '') }));
+    card.appendChild(h('div', { class: 'note', text: 'ครูขอให้แก้ไขข้อความ' + (w.review_note ? ': ' + w.review_note : '') + ' (ระหว่างนี้อันดับของคุณแสดงแบบไม่ระบุชื่อ)' }));
     if (w.nickname) card.appendChild(winnerPreview(w));
     acts.appendChild(write('แก้ไขและส่งใหม่'));
-    acts.appendChild(decline('ไม่ประสงค์ประกาศ'));
-  } else {   // declined
-    card.appendChild(h('div', { class: 'note', text: 'คุณเลือกไม่ประกาศ (เปลี่ยนใจได้ถ้ายังต้องการ)' }));
-    acts.appendChild(write('เปลี่ยนใจ เขียนข้อความ'));
+    acts.appendChild(clearBtn('ลบข้อความ'));
+    acts.appendChild(hideBtn());
+  } else {   // declined = ซ่อนอันดับ
+    card.appendChild(h('div', { class: 'note', text: 'คุณเลือกซ่อนอันดับ จึงไม่แสดงให้เพื่อนๆ เห็น (เปลี่ยนใจได้)' }));
+    acts.appendChild(clearBtn('แสดงอันดับของฉัน'));
+    acts.appendChild(write('เขียนข้อความและแสดง'));
   }
   card.appendChild(acts);
   return card;
@@ -466,7 +474,7 @@ function openWinnerForm(w, vals) {
 
   showDialog({
     icon: '🏆', title: 'ข้อความถึงเพื่อนๆ',
-    message: 'ครูจะตรวจก่อนแสดง ชื่อเล่น คณะ และข้อความนี้นักเรียนทุกคนที่ล็อกอินเห็นได้ และผู้ที่ทำชุดเดียวกันจะย้อนดูการสอบของคุณได้ทั้งคะแนน เวลา คำตอบที่คุณเลือกในแต่ละข้อ และลำดับการทำข้อสอบ คู่กับชื่อเล่นของคุณ อย่าใส่ข้อมูลส่วนตัว เช่น เบอร์โทร',
+    message: 'ครูจะตรวจข้อความก่อนแสดง ชื่อเล่น คณะ และข้อความนี้นักเรียนทุกคนที่ล็อกอินเห็นได้ และจะแสดงคู่กับการสอบของคุณที่เพื่อนๆ ย้อนดูได้ (คะแนน เวลา คำตอบที่เลือก ลำดับการทำข้อสอบ) ระหว่างรอตรวจ อันดับของคุณยังแสดงแบบไม่ระบุชื่อ อย่าใส่ข้อมูลส่วนตัว เช่น เบอร์โทร',
     buttons: [
       { text: 'ยกเลิก', cls: 'ghost' },
       { text: 'ส่งให้ครูตรวจ', cls: 'primary', focus: true, onClick: function () {
@@ -508,31 +516,50 @@ async function submitWinner(w, v) {
     buttons: [{ text: 'ตกลง', cls: 'primary', onClick: showList }] });
 }
 
+// ซ่อนอันดับ (declined): ไม่แสดงอันดับ/การสอบของเราให้ใครเห็น และลบข้อความที่เคยกรอก
 function askDeclineWinner(w) {
-  const wasShown = w.status === 'approved';
   showDialog({
-    icon: '🙈', title: wasShown ? 'ถอนการประกาศ' : 'ไม่ประสงค์ประกาศ',
-    message: wasShown
-      ? 'ข้อความของคุณจะหายจากหน้าผู้ชนะ และข้อความที่เคยกรอกจะถูกลบ ถ้าเปลี่ยนใจต้องกรอกใหม่'
-      : 'คุณจะไม่ถูกประกาศชื่อ และข้อความที่เคยกรอกจะถูกลบ เปลี่ยนใจกลับมากรอกได้ภายหลัง',
+    icon: '🙈', title: 'ซ่อนอันดับของฉัน',
+    message: 'อันดับ ข้อความ และการสอบของคุณจะไม่แสดงให้เพื่อนๆ เห็น และข้อความที่เคยกรอกจะถูกลบ เปลี่ยนใจกลับมาแสดงได้ภายหลัง',
     buttons: [
       { text: 'ยกเลิก', cls: 'ghost', focus: true },
-      { text: 'ยืนยัน', cls: 'primary', onClick: async function () {
-        showBusy('กำลังบันทึก...');
-        let res;
-        try { res = await rpcRetry('exam_winner_decline', { p_token: S.token, p_winner_id: w.id }); }
-        catch (e) {
-          hideBusy();
-          showDialog({ icon: '⚠️', title: 'บันทึกไม่สำเร็จ', message: 'ตรวจสอบอินเทอร์เน็ตแล้วลองใหม่',
-            buttons: [{ text: 'ตกลง', cls: 'primary' }] });
-          return;
-        }
-        hideBusy();
-        if (res && res.expired) { showExpired(); return; }
-        showList();
-      } }
+      { text: 'ยืนยัน', cls: 'primary', onClick: function () { winnerAction('exam_winner_decline', w); } }
     ]
   });
+}
+
+// ลบข้อความ/ชื่อเล่น/คณะ (ยังแสดงอันดับแบบไม่ระบุชื่อ) หรือเอาอันดับกลับมาแสดงหลังซ่อนไว้
+function askClearMessage(w) {
+  const wasHidden = w.status === 'declined';
+  if (wasHidden) { winnerAction('exam_winner_clear_message', w); return; }
+  showDialog({
+    icon: '🧹', title: 'ลบข้อความ',
+    message: 'ชื่อเล่น คณะ และข้อความของคุณจะถูกลบ อันดับของคุณยังแสดงให้เพื่อนๆ เห็นแบบไม่ระบุชื่อ',
+    buttons: [
+      { text: 'ยกเลิก', cls: 'ghost', focus: true },
+      { text: 'ยืนยัน', cls: 'primary', onClick: function () { winnerAction('exam_winner_clear_message', w); } }
+    ]
+  });
+}
+
+async function winnerAction(fn, w) {
+  showBusy('กำลังบันทึก...');
+  let res;
+  try { res = await rpcRetry(fn, { p_token: S.token, p_winner_id: w.id }); }
+  catch (e) {
+    hideBusy();
+    showDialog({ icon: '⚠️', title: 'บันทึกไม่สำเร็จ', message: 'ตรวจสอบอินเทอร์เน็ตแล้วลองใหม่',
+      buttons: [{ text: 'ตกลง', cls: 'primary' }] });
+    return;
+  }
+  hideBusy();
+  if (res && res.expired) { showExpired(); return; }
+  if (res && res.ok === false) {
+    showDialog({ icon: 'ℹ️', title: 'ทำรายการไม่ได้', message: res.message || '',
+      buttons: [{ text: 'ตกลง', cls: 'primary', onClick: showList }] });
+    return;
+  }
+  showList();
 }
 
 /* ---------- ย้อนดูการสอบ (replay) ----------
@@ -797,7 +824,7 @@ function renderReplay(r, res, back) {
   (res.winners || []).forEach(function (w) {
     const medal = MEDAL[w.rank] || '#' + w.rank;
     if (w.shown && w.replay) {
-      const name = w.nickname + (w.is_me ? ' (คุณ)' : '');
+      const name = (w.nickname || 'ไม่ระบุชื่อ') + (w.is_me ? ' (คุณ)' : '');
       if (w.id === r.id) start = people.length;
       people.push({ pill: medal + ' อันดับ ' + w.rank + '  ' + name, tr: rpBuildTrack(medal + ' อันดับ ' + w.rank + '  ' + name, w.replay) });
     } else {
@@ -1037,7 +1064,7 @@ async function showWinnerDetail(r) {
 
   mount(h('div', { class: 'wrap' },
     h('div', { class: 'topbar' }, h('a', { class: 'back', href: '#/', onclick: function (e) { e.preventDefault(); showList(); }, text: '‹ กลับหน้าประกาศผล' })),
-    h('div', { class: 'page-title', text: (MEDAL[res.rank] || '#' + res.rank) + ' ' + res.nickname }),
+    h('div', { class: 'page-title', text: (MEDAL[res.rank] || '#' + res.rank) + ' ' + (res.nickname || 'ไม่ระบุชื่อ') }),
     h('div', { class: 'hint', style: 'margin:2px 4px 0', text: (res.faculty ? 'คณะที่อยากเข้า: ' + res.faculty + '  •  ' : '') + r.set_name + '  •  Season: ' + r.season_name }),
     h('div', { class: 'panel' },
       h('div', { class: 'stats' },
@@ -1084,7 +1111,7 @@ async function showWinnersDetail(g) {
   const first = all[0].questions || [];
   const head = h('tr', null, h('th', { class: 'rowh', text: '' }), all.map(function (res) {
     return h('th', { class: res.is_me ? 'curcol' : '' },
-      (MEDAL[res.rank] || '#' + res.rank) + ' ' + (res.nickname || ''),
+      (MEDAL[res.rank] || '#' + res.rank) + ' ' + (res.nickname || 'ไม่ระบุชื่อ'),
       h('small', { text: 'อันดับ ' + res.rank + (res.is_me ? ' (คุณ)' : '') }));
   }));
   const rows = [
@@ -1125,7 +1152,7 @@ function winnerCell(r, me, first) {
     first ? h('div', { class: 'crown', 'aria-hidden': 'true', text: '👑' }) : null,
     h('div', { class: 'wmedal', 'aria-hidden': 'true', text: MEDAL[r.rank] || '🏅' }),
     h('div', { class: 'wcell-head' }, 'อันดับ ' + r.rank, me ? h('span', { class: 'tag', text: 'คุณ' }) : null),
-    h('div', { class: 'wnick', text: r.nickname || '-' }),
+    h('div', { class: 'wnick' + (r.nickname ? '' : ' anon'), text: r.nickname || 'ไม่ระบุชื่อ' }),
     r.faculty ? h('div', { class: 'wfield' }, h('span', { class: 'wlab', text: 'คณะที่อยากเข้า' }), h('span', { class: 'wval', text: r.faculty })) : null,
     r.message ? h('div', { class: 'wquote' }, h('span', { class: 'wlab', text: 'อยากบอกเพื่อนๆ / คำคม' }), h('span', { class: 'wval', text: r.message })) : null);
 }
@@ -2180,6 +2207,13 @@ function timesBlock(q, tcols) {
   return h('div', { class: 'rq-times' }, h('div', { class: 'rq-tl', text: 'เวลาที่ใช้' }), h('div', { class: 'rq-tv' }, items));
 }
 
+// ป้ายคำตอบที่ถูก (เขียวเด่น)
+function answerBanner(list) {
+  return h('div', { class: 'ans-banner' },
+    h('span', { class: 'ab-l', text: '✓ คำตอบที่ถูก' }),
+    h('span', { class: 'ab-v', text: (list || []).join('   หรือ   ') }));
+}
+
 function resultBody(q, isMini, hidden) {
   const box = h('div', { class: 'rq-body' });
   box.appendChild(stemNode(q.body, q.image_path));
@@ -2201,10 +2235,12 @@ function resultBody(q, isMini, hidden) {
           isC || isMine ? h('span', { class: 'tagl', text: hidden ? 'คำตอบของคุณ' : isC ? (isMine ? '✓ คำตอบของคุณ (ถูก)' : '✓ เฉลย') : '✗ คำตอบของคุณ' }) : null));
     })));
     if (!mine) box.appendChild(h('div', { class: 'hint', style: 'margin-top:8px', text: 'คุณไม่ได้ตอบข้อนี้' }));
+    if (!hidden && correct.length) box.appendChild(answerBanner(q.correct_answers));
   } else {
     box.appendChild(h('div', { class: 'numrow' },
-      h('div', { text: 'คำตอบของคุณ: ' + (q.my_answer ? q.my_answer : '(ไม่ได้ตอบ)') }),
-      hidden ? null : h('div', { text: 'คำตอบที่ถูก: ' + (q.correct_answers || []).join('  หรือ  ') })));
+      h('div', { class: 'ans-mine ' + (q.result === 'correct' ? 'ok' : (q.my_answer ? 'bad' : '')),
+        text: 'คำตอบของคุณ: ' + (q.my_answer ? q.my_answer : '(ไม่ได้ตอบ)') }),
+      hidden ? null : answerBanner(q.correct_answers)));
   }
 
   if (q.explanation) {
@@ -2212,12 +2248,21 @@ function resultBody(q, isMini, hidden) {
   }
 
   if (isMini) {
-    const rows = [
-      h('div', { text: '% คนตอบถูก: ' + (q.pct_correct === null || q.pct_correct === undefined ? 'ข้อมูลยังไม่พอ' : q.pct_correct + '%') }),
-      h('div', { text: 'เวลาเฉลี่ยของคนตอบถูก: ' + (q.avg_secs_correct === null || q.avg_secs_correct === undefined
-        ? 'ข้อมูลยังไม่พอ' : fmtClock(q.avg_secs_correct) + ' (ของคุณ ' + fmtClock(q.secs) + ')') })
-    ];
-    box.appendChild(h('div', { class: 'mstats' }, rows));
+    const noPct = q.pct_correct === null || q.pct_correct === undefined;
+    const noAvg = q.avg_secs_correct === null || q.avg_secs_correct === undefined;
+    let diff = '';
+    if (!noAvg && q.secs !== null && q.secs !== undefined) {
+      const d = Math.round(q.secs - q.avg_secs_correct);
+      diff = d === 0 ? '  (เท่ากับค่าเฉลี่ย)' : (d < 0 ? '  (เร็วกว่า ' + fmtClock(-d) + ')' : '  (ช้ากว่า ' + fmtClock(d) + ')');
+    }
+    box.appendChild(h('div', { class: 'mtiles' },
+      h('div', { class: 'mt' },
+        h('div', { class: 'mt-l', text: '% คนตอบถูก' }),
+        h('div', { class: 'mt-v' + (noPct ? ' na' : ''), text: noPct ? 'ข้อมูลยังไม่พอ' : q.pct_correct + '%' })),
+      h('div', { class: 'mt' },
+        h('div', { class: 'mt-l', text: 'เวลาเฉลี่ยของคนตอบถูก' }),
+        h('div', { class: 'mt-v' + (noAvg ? ' na' : ''), text: noAvg ? 'ข้อมูลยังไม่พอ' : fmtClock(q.avg_secs_correct) }),
+        noAvg ? null : h('div', { class: 'mt-s', text: 'ของคุณ ' + fmtClock(q.secs) + diff }))));
   }
   renderMath(box);
   return box;

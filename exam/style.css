@@ -610,3 +610,20 @@ body.qm-open { overflow: hidden; }
 @media (min-width: 2300px) { #app, .dlg-win { zoom: 1.5; } }
 @media (min-width: 2900px) { #app, .dlg-win { zoom: 1.8; } }
 @media (min-width: 3500px) { #app, .dlg-win { zoom: 2.1; } }
+
+
+/* ---------- เน้นเฉลยและสถิติในหน้าผล (ขั้นที่ 3) ---------- */
+.numrow .ans-mine { font-size: 16px; }
+.numrow .ans-mine.ok { color: var(--ok); font-weight: 600; }
+.numrow .ans-mine.bad { color: var(--err); font-weight: 600; }
+.ans-banner { margin-top: 12px; padding: 12px 14px; border-radius: 12px; background: #dcfce7;
+  border: 1.5px solid #16a34a; border-left-width: 8px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; }
+.ans-banner .ab-l { font-size: 13px; font-weight: 700; color: #166534; letter-spacing: .02em; }
+.ans-banner .ab-v { font-size: 22px; font-weight: 800; color: #14532d; overflow-wrap: anywhere; }
+.mtiles { margin-top: 12px; display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+.mt { padding: 12px 14px; border-radius: 14px; background: var(--primary-l); border: 1px solid #c7d2fe; }
+.mt-l { font-size: 13px; font-weight: 600; color: #3730a3; }
+.mt-v { margin-top: 2px; font-size: 28px; font-weight: 800; line-height: 1.2; color: var(--primary-d); font-variant-numeric: tabular-nums; }
+.mt-v.na { font-size: 15px; font-weight: 600; color: var(--muted); }
+.mt-s { margin-top: 2px; font-size: 13px; color: #334155; }
+.wnick.anon { font-size: 16px; font-weight: 600; color: #94a3b8; }
