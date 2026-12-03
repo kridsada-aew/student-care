@@ -241,6 +241,7 @@ function boot() {
 // LIST_TAB: 'practice' | 'arena'   LIST_SUB (เฉพาะ Mini Test): 'open' | 'ended' | 'win'
 let LIST_TAB = 'practice';
 let LIST_SUB = 'open';
+let LIST_HUB = true;   // เข้ามาครั้งแรก = หน้าเลือกโหมดใหญ่ๆ (ไม่จำข้ามการโหลดหน้าใหม่)
 let LAST_SETS = null;   // รายการชุดล่าสุดจาก showList (ใช้หา season ของผลที่เปิดดู)
 try {
   LIST_TAB = sessionStorage.getItem('exam_list_tab') || 'practice';
@@ -275,18 +276,40 @@ async function showList() {
   // สิ่งที่ผู้ชนะต้องทำ: ยังไม่ได้ตอบ หรือครูขอให้แก้ข้อความ (ใช้ทำจุดแดง)
   const todo = mine.filter(function (w) { return w.status === 'invited' || w.status === 'rejected'; }).length;
 
+  // รอบปัจจุบัน = season ล่าสุดที่จบแล้ว (ดูจากกระดานผู้ชนะและชุดที่ฉันเคยสอบ) ที่เหลือคือรอบก่อนหน้า
+  const nowMs = res.server_now ? new Date(res.server_now).getTime() : Date.now();
+  const seasonsSeen = {};
+  function noteSeason(id, name, ends) {
+    if (id !== null && id !== undefined && !seasonsSeen[id]) seasonsSeen[id] = { id: id, name: name, ends: ends };
+  }
+  board.forEach(function (r) { noteSeason(r.season_id, r.season_name, r.season_ends_at); });
+  mine.forEach(function (r) { noteSeason(r.season_id, r.season_name, r.season_ends_at); });
+  endedArena.forEach(function (x) { if (x.season_ends_at && new Date(x.season_ends_at).getTime() <= nowMs) noteSeason(x.season_id, x.season_name, x.season_ends_at); });
+  const seasonOrder = Object.keys(seasonsSeen).map(function (k) { return seasonsSeen[k]; })
+    .sort(function (a, b) { return new Date(b.ends || 0) - new Date(a.ends || 0); });
+  const curId = seasonOrder.length ? seasonOrder[0].id : null;
+  const inCur = function (x) { return x.season_id === curId; };
+  const seasonEnded = function (x) { return !!x.season_ends_at && new Date(x.season_ends_at).getTime() <= nowMs; };
+  const todoCur = mine.filter(function (w) { return (w.status === 'invited' || w.status === 'rejected') && inCur(w); }).length;
+  const todoOld = todo - todoCur;
+
   const openCount = practice.length + arena.filter(function (s) { return s.phase === 'open'; }).length;
   const doneCount = sets.reduce(function (n, x) { return n + (x.results || []).length; }, 0);
-  const root = h('div', { class: 'wrap wide' },
-    h('div', { class: 'topbar' }, h('a', { class: 'back', href: HOME_URL, text: '‹ กลับหน้าหลัก' })),
-    h('div', { class: 'hero' },
-      h('div', { class: 'avatar', 'aria-hidden': 'true', text: avatarOf(S.name) }),
-      h('div', { class: 'hero-txt' },
-        h('div', { class: 'hero-hi', text: 'สวัสดี ' + S.name + ' 👋' }),
-        h('div', { class: 'hero-sub', text: 'พร้อมท้าทายข้อสอบวันนี้หรือยัง?' })),
-      h('div', { class: 'hero-stats' },
-        h('div', { class: 'hstat' }, h('b', { text: String(openCount) }), h('span', { text: 'ชุดที่เปิดอยู่' })),
-        h('div', { class: 'hstat' }, h('b', { text: String(doneCount) }), h('span', { text: 'ผลสอบของฉัน' })))));
+  function makeRoot(inMode) {
+    const back = inMode
+      ? h('a', { class: 'back', href: '#/', text: '‹ เลือกโหมด', onclick: function (ev) { ev.preventDefault(); LIST_HUB = true; renderHub(); } })
+      : h('a', { class: 'back', href: HOME_URL, text: '‹ กลับหน้าหลัก' });
+    return h('div', { class: 'wrap wide' },
+      h('div', { class: 'topbar' }, back),
+      h('div', { class: 'hero' },
+        h('div', { class: 'avatar', 'aria-hidden': 'true', text: avatarOf(S.name) }),
+        h('div', { class: 'hero-txt' },
+          h('div', { class: 'hero-hi', text: 'สวัสดี ' + S.name + ' 👋' }),
+          h('div', { class: 'hero-sub', text: 'พร้อมท้าทายข้อสอบวันนี้หรือยัง?' })),
+        h('div', { class: 'hero-stats' },
+          h('div', { class: 'hstat' }, h('b', { text: String(openCount) }), h('span', { text: 'ชุดที่เปิดอยู่' })),
+          h('div', { class: 'hstat' }, h('b', { text: String(doneCount) }), h('span', { text: 'ผลสอบของฉัน' })))));
+  }
 
   const TOPS = [
     { id: 'practice', label: '📝 โหมดฝึก', dot: false },
@@ -294,7 +317,8 @@ async function showList() {
   ];
   const SUBS = [
     { id: 'open', label: MINI_NAME + ' ที่เปิดอยู่', dot: false },
-    { id: 'win', label: 'ประกาศผลประจำ season', dot: todo > 0 }
+    { id: 'win', label: 'ประกาศผล ' + MINI_NAME + ' รอบปัจจุบัน', dot: todoCur > 0 },
+    { id: 'old', label: 'ประกาศผล ' + MINI_NAME + ' รอบก่อนหน้า', dot: todoOld > 0 }
   ];
   if (LIST_TAB !== 'practice' && LIST_TAB !== 'arena') LIST_TAB = 'practice';
   if (!SUBS.some(function (t) { return t.id === LIST_SUB; })) LIST_SUB = 'open';
@@ -345,20 +369,26 @@ async function showList() {
     });
   }
 
-  function drawWinners() {
-    // ผู้ชนะที่ยังต้องทำอะไรต่อ (ยังไม่ตอบ/รอครูตรวจ/ครูขอแก้/เลือกไม่ประกาศ) ส่วนที่แสดงแล้วอยู่ในกระดานด้านล่างอยู่แล้ว ไม่ต้องซ้ำ
-    const needAct = mine.filter(function (w) { return w.status !== 'approved'; });
-    if (needAct.length) {
+  function drawWinners(scope) {
+    const cur = scope === 'cur';
+    const pick = function (x) { return cur ? inCur(x) : !inCur(x); };
+    const bRows = board.filter(pick);
+    // การ์ดของตัวเอง (กระชับ): ทุกสถานะ เพื่อให้เขียน/แก้/ลบข้อความได้ตลอด
+    const myRows = mine.filter(pick);
+    if (myRows.length) {
       body.appendChild(h('div', { class: 'sec', text: '🏆 ยินดีด้วย คุณเป็นผู้ชนะ' }));
-      body.appendChild(h('div', { class: 'sets' }, needAct.map(winnerMineCard)));
+      body.appendChild(h('div', { class: 'wmines' }, myRows.map(winnerMineCard)));
     }
-    body.appendChild(h('div', { class: 'sec', text: 'ผู้ชนะ ' + MINI_NAME + ' ประจำ season' }));
-    if (board.length) body.appendChild(h('div', { class: 'sets' }, winnerBoardCards(board, mine, sets)));
-    else body.appendChild(h('div', { class: 'hint', style: 'margin:8px 4px', text: 'ยังไม่มีการประกาศผู้ชนะ จะแสดงทันทีเมื่อ season จบเวลา' }));
+    if (!bRows.length) {
+      body.appendChild(h('div', { class: 'hint', style: 'margin:12px 4px',
+        text: cur ? 'ยังไม่มีการประกาศผู้ชนะ จะแสดงทันทีเมื่อ season จบเวลา' : 'ยังไม่มีผลของรอบก่อนหน้า' }));
+    } else {
+      winnerSeasonBlocks(bRows, mine, sets).forEach(function (n) { body.appendChild(n); });
+    }
     const onBoard = {};
     board.forEach(function (r) { onBoard[r.season_name + '||' + r.set_name] = true; });
     group('ผลของฉัน (ชุดที่ยังไม่มีการประกาศผู้ชนะ)', endedArena.filter(function (x) {
-      return x.results && x.results.length && !onBoard[x.season_name + '||' + x.name];
+      return pick(x) && seasonEnded(x) && x.results && x.results.length && !onBoard[x.season_name + '||' + x.name];
     }), '');
   }
 
@@ -384,7 +414,7 @@ async function showList() {
     });
     body.appendChild(subBar);
     if (LIST_SUB === 'open') { body.appendChild(nameBar()); seasonGroups(arena, 'ยังไม่มี ' + MINI_NAME + ' ที่เปิดอยู่'); }
-    else drawWinners();
+    else drawWinners(LIST_SUB === 'win' ? 'cur' : 'old');
   }
 
   TOPS.forEach(function (t) {
@@ -394,9 +424,39 @@ async function showList() {
     }, t.label, t.dot ? h('span', { class: 'dot', 'aria-label': 'มีรายการที่ต้องทำ' }) : null));
   });
 
-  root.appendChild(h('div', { class: 'llayout' }, nav, h('div', { class: 'lpages' }, body)));
-  drawTab();
-  mount(root);
+  function renderModes() {
+    const root = makeRoot(true);
+    root.appendChild(h('div', { class: 'llayout' }, nav, h('div', { class: 'lpages' }, body)));
+    drawTab();
+    mount(root);
+  }
+
+  // หน้าแรก: เลือกโหมดใหญ่ๆ (โหมดฝึก / Mini Test)
+  function renderHub() {
+    const root = makeRoot(false);
+    const arenaOpen = arena.filter(function (x) { return x.phase === 'open'; }).length;
+    const arenaSoon = arena.length - arenaOpen;
+    function card(id, cls, icon, title, desc, meta, dot) {
+      return h('button', { type: 'button', class: 'hubcard ' + cls,
+        onclick: function () { LIST_TAB = id; LIST_HUB = false; if (id === 'arena') LIST_SUB = 'open'; remember(); renderModes(); } },
+        dot ? h('span', { class: 'dot', 'aria-label': 'มีรายการที่ต้องทำ' }) : null,
+        h('div', { class: 'hc-ico', 'aria-hidden': 'true', text: icon }),
+        h('div', { class: 'hc-title', text: title }),
+        h('div', { class: 'hc-desc', text: desc }),
+        h('div', { class: 'hc-meta', text: meta }),
+        h('div', { class: 'hc-go', text: 'เข้าสู่โหมดนี้  →' }));
+    }
+    root.appendChild(h('div', { class: 'hub' },
+      card('practice', 'practice', '📝', 'โหมดฝึก',
+        'ฝึกทำข้อสอบจับเวลา เทียบกับตัวเอง ทำซ้ำได้หลายรอบ ดูว่าเวลาและจุดพลาดดีขึ้นแค่ไหน',
+        practice.length + ' ชุดที่เปิดอยู่', false),
+      card('arena', 'mini', '🏆', MINI_NAME,
+        'แข่งกับเพื่อนในแต่ละรอบ สอบได้ครั้งเดียวต่อชุด แล้วดูว่า Top 3 บริหารเวลาอย่างไร',
+        arenaOpen + ' ชุดที่เปิดอยู่' + (arenaSoon ? '  •  เร็วๆ นี้ ' + arenaSoon + ' ชุด' : ''), todo > 0)));
+    mount(root);
+  }
+
+  if (LIST_HUB) renderHub(); else renderModes();
 }
 
 /* ---------- 7.5) ประกาศผู้ชนะ (ขั้น 5.5) ---------- */
@@ -471,40 +531,46 @@ function editDisplayName(after) {
   $('dlgBody').appendChild(inp);
 }
 
-// การ์ดของผู้ชนะเอง: แสดงตามสถานะ (ยังไม่ตอบ / รอครูตรวจ / แสดงแล้ว / ครูขอให้แก้ / เลือกไม่ประกาศ)
+// การ์ดของผู้ชนะเอง (กระชับ 1 แถบ): อันดับ + สถานะ + ปุ่ม "มีอะไรอยากบอกให้เพื่อนๆ ไหม"
 function winnerMineCard(w) {
-  const card = h('div', { class: 'card wm' },
-    h('div', { class: 'name', text: (MEDAL[w.rank] || '🏆') + ' อันดับ ' + w.rank + ' ของ ' + w.set_name }),
-    h('div', { class: 'meta', text: 'Season: ' + w.season_name + '  •  ' + winnerScoreText(w) }));
-  const acts = h('div', { class: 'resbtns' });
-  function write(label) { return btn('primary small', label, function () { openWinnerForm(w); }); }
+  const sub = 'Season: ' + w.season_name + '  •  ' + winnerScoreText(w) + (w.nickname ? '  •  ในชื่อ "' + w.nickname + '"' : '');
+  const acts = h('div', { class: 'wm-acts' });
+  function write(label, primary) { return btn((primary ? 'primary' : 'ghost') + ' small', label, function () { openWinnerForm(w); }); }
   function clearBtn(label) { return btn('ghost small', label, function () { askClearMessage(w); }); }
-  const who = w.nickname ? ' ในชื่อ "' + w.nickname + '"' : '';
+  let status = '';
+  let preview = null;
 
   if (w.status === 'invited') {
-    card.appendChild(h('div', { class: 'note', text: '✅ อันดับของคุณแสดงให้เพื่อนๆ เห็นแล้ว' + who + ' เพื่อนที่ทำชุดเดียวกันย้อนดูการสอบของคุณได้ ถ้าอยากเพิ่มคณะหรือคำคม เขียนทีหลังได้ ครูจะตรวจเฉพาะข้อความนั้น' }));
-    acts.appendChild(write('เขียนคณะ / คำคม'));
+    status = 'อันดับของคุณแสดงให้เพื่อนๆ เห็นแล้ว';
+    acts.appendChild(write('มีอะไรอยากบอกให้เพื่อนๆ ไหม', true));
     if (!w.nickname) acts.appendChild(btn('ghost small', 'ตั้งชื่อที่แสดง', function () { editDisplayName(showList); }));
   } else if (w.status === 'pending') {
-    card.appendChild(h('div', { class: 'note', text: '⏳ ส่งข้อความแล้ว รอครูตรวจ (ระหว่างนี้อันดับของคุณแสดงตามปกติ แต่ยังไม่แสดงคณะ/คำคม)' }));
-    card.appendChild(winnerPreview(w));
+    status = '⏳ ข้อความรอครูตรวจ (อันดับของคุณแสดงตามปกติ)';
+    preview = winnerPreview(w);
     acts.appendChild(write('แก้ไขข้อความ'));
     acts.appendChild(clearBtn('ลบข้อความ'));
   } else if (w.status === 'approved') {
-    card.appendChild(h('div', { class: 'note', text: '✅ ข้อความของคุณแสดงให้เพื่อนๆ เห็นแล้ว' }));
-    card.appendChild(winnerPreview(w));
+    status = '✅ ข้อความของคุณแสดงให้เพื่อนๆ เห็นแล้ว';
+    preview = winnerPreview(w);
     acts.appendChild(write('แก้ไขข้อความ'));
     acts.appendChild(clearBtn('ลบข้อความ'));
   } else if (w.status === 'rejected') {
-    card.appendChild(h('div', { class: 'note', text: 'ครูขอให้แก้ไขข้อความ' + (w.review_note ? ': ' + w.review_note : '') + ' (ระหว่างนี้อันดับของคุณแสดงตามปกติ)' }));
-    if (w.faculty || w.message) card.appendChild(winnerPreview(w));
-    acts.appendChild(write('แก้ไขและส่งใหม่'));
+    status = 'ครูขอให้แก้ข้อความ' + (w.review_note ? ': ' + w.review_note : '') + ' (อันดับของคุณแสดงตามปกติ)';
+    if (w.faculty || w.message) preview = winnerPreview(w);
+    acts.appendChild(write('แก้ไขและส่งใหม่', true));
     acts.appendChild(clearBtn('ลบข้อความ'));
   } else {   // declined = ครูซ่อนไว้
-    card.appendChild(h('div', { class: 'note', text: 'ครูซ่อนอันดับนี้ไว้' + (w.review_note ? ': ' + w.review_note : '') + ' หากสงสัยให้ติดต่อครู' }));
+    status = 'ครูซ่อนอันดับนี้ไว้' + (w.review_note ? ': ' + w.review_note : '') + ' หากสงสัยให้ติดต่อครู';
   }
-  card.appendChild(acts);
-  return card;
+
+  return h('div', { class: 'wmine' },
+    h('div', { class: 'wm-medal', 'aria-hidden': 'true', text: MEDAL[w.rank] || '🏆' }),
+    h('div', { class: 'wm-txt' },
+      h('div', { class: 'wm-title', text: 'อันดับ ' + w.rank + ' ของ ' + w.set_name }),
+      h('div', { class: 'wm-sub', text: sub }),
+      h('div', { class: 'wm-status', text: status }),
+      preview),
+    acts);
 }
 
 function openWinnerForm(w, vals) {
@@ -520,14 +586,14 @@ function openWinnerForm(w, vals) {
   msg.oninput = function () { cnt.textContent = msg.value.length + '/140'; };
 
   showDialog({
-    icon: '🏆', title: 'คณะและคำคมถึงเพื่อนๆ',
-    message: 'ครูจะตรวจข้อความก่อนแสดง คณะและข้อความนี้นักเรียนทุกคนที่ล็อกอินเห็นได้ ระหว่างรอตรวจ อันดับและชื่อของคุณแสดงตามปกติ อย่าใส่ข้อมูลส่วนตัว เช่น เบอร์โทร',
+    icon: '🏆', title: 'มีอะไรอยากบอกให้เพื่อนๆ ไหม',
+    message: 'คณะที่อยากเข้าและข้อความถึงเพื่อนๆ ครูจะตรวจก่อนแสดง นักเรียนทุกคนที่ล็อกอินเห็นได้ ระหว่างรอตรวจ อันดับและชื่อของคุณแสดงตามปกติ อย่าใส่ข้อมูลส่วนตัว เช่น เบอร์โทร',
     buttons: [
       { text: 'ยกเลิก', cls: 'ghost' },
       { text: 'ส่งให้ครูตรวจ', cls: 'primary', focus: true, onClick: function () {
         const v = { faculty: fac.value.trim(), message: msg.value.trim() };
         if (!v.faculty && !v.message) {
-          showDialog({ icon: 'ℹ️', title: 'ยังไม่ได้เขียนอะไร', message: 'ใส่คณะหรือคำคมอย่างน้อยหนึ่งอย่าง หรือปิดหน้านี้ได้เลย อันดับของคุณแสดงอยู่แล้ว',
+          showDialog({ icon: 'ℹ️', title: 'ยังไม่ได้เขียนอะไร', message: 'ใส่คณะหรือข้อความอย่างน้อยหนึ่งอย่าง หรือปิดหน้านี้ได้เลย อันดับของคุณแสดงอยู่แล้ว',
             buttons: [{ text: 'ตกลง', cls: 'primary', onClick: function () { openWinnerForm(w, v); } }] });
           return;
         }
@@ -1178,7 +1244,7 @@ async function showWinnersDetail(g) {
 
 // กระดานผู้ชนะ: จัดกลุ่มตาม season + ชุดสอบ แล้ววางเป็นโพเดียม (อันดับ 1 บนกลาง อันดับถัดไปแถวล่างซ้าย-ขวา)
 // mine = สิทธิ์ของตัวเอง ใช้ติดป้าย "คุณ" และปุ่มถอนการประกาศ
-// การ์ดผู้ชนะหนึ่งคนบนกระดาน: เหรียญ + อันดับ + ชื่อเล่น + คณะ + คำคม (อันดับ 1 มีมงกุฎ)
+// ผู้ชนะหนึ่งคนบนกระดาน: เหรียญ + อันดับ + ชื่อ (+ คณะ/คำคมที่ครูอนุมัติแล้ว) อันดับ 1 ตัวใหญ่ มีมงกุฎ
 function winnerCell(r, me, first) {
   const rk = r.rank >= 1 && r.rank <= 3 ? r.rank : 3;
   return h('div', { class: 'wcell r' + rk + (first ? ' first' : '') + (me ? ' me' : '') },
@@ -1187,46 +1253,54 @@ function winnerCell(r, me, first) {
     h('div', { class: 'wcell-head' }, 'อันดับ ' + r.rank, me ? h('span', { class: 'tag', text: 'คุณ' }) : null),
     h('div', { class: 'wnick' + (r.nickname ? '' : ' anon'), text: r.nickname || 'ไม่ระบุชื่อ' }),
     r.faculty ? h('div', { class: 'wfield' }, h('span', { class: 'wlab', text: 'คณะที่อยากเข้า' }), h('span', { class: 'wval', text: r.faculty })) : null,
-    r.message ? h('div', { class: 'wquote' }, h('span', { class: 'wlab', text: 'อยากบอกเพื่อนๆ / คำคม' }), h('span', { class: 'wval', text: r.message })) : null);
+    r.message ? h('div', { class: 'wquote' }, h('span', { class: 'wlab', text: 'อยากบอกเพื่อนๆ' }), h('span', { class: 'wval', text: r.message })) : null);
 }
 
-function winnerBoardCards(board, mine, sets) {
+// กระดานของหนึ่งชุด: อันดับ 1 เด่นด้านบน อันดับ 2-3 เล็กลงด้านล่าง (วางหลายกระดานเคียงกันได้)
+function winnerBoardCard(g, mineById, sets) {
+  const first = g.rows[0];
+  const rest = g.rows.slice(1);
+  const pod = h('div', { class: 'wpod2' },
+    winnerCell(first, mineById[first.id], true),
+    rest.length ? h('div', { class: 'wsides' }, rest.map(function (r) { return winnerCell(r, mineById[r.id], false); })) : null);
+  const myRes = (sets || []).filter(function (x) {
+    return x.mode !== 'practice' && x.name === g.set && x.season_name === g.season && x.results && x.results.length;
+  })[0];
+  const canDetail = g.rows.some(function (r) { return r.can_detail; });
+  const card = h('div', { class: 'card wb' },
+    h('div', { class: 'wb-head' },
+      h('div', { class: 'wb-title' },
+        h('div', { class: 'wb-trophy', 'aria-hidden': 'true', text: '🏆' }),
+        h('div', null, h('div', { class: 'name', text: g.set }))),
+      h('div', { class: 'wc-btns' },
+        canDetail ? btn('ghost small', 'ดูเวลารายข้อของผู้ชนะ', function () { showWinnersDetail(g); }) : null,
+        myRes ? btn('ghost small', 'ดูผลของฉัน', function () { showResult(myRes.results[0].attempt_id); }) : null)),
+    pod);
+  if (!canDetail) {
+    card.appendChild(h('div', { class: 'hint', style: 'margin:0;padding:0 16px 14px', text: 'ดูเวลารายข้อของผู้ชนะได้เมื่อทำชุดนี้จนจบแล้ว' }));
+  }
+  return card;
+}
+
+// จัดกลุ่มตาม season: หัวข้อ season แล้วกระดานของแต่ละชุดวางเคียงกัน
+function winnerSeasonBlocks(rows, mine, sets) {
   const mineById = {};
   (mine || []).forEach(function (w) { mineById[w.id] = w; });
-  const groups = [];
-  const index = {};
-  board.forEach(function (r) {
-    const key = r.season_name + '||' + r.set_name;
-    if (index[key] === undefined) { index[key] = groups.length; groups.push({ season: r.season_name, set: r.set_name, rows: [] }); }
-    groups[index[key]].rows.push(r);
+  const seasons = [];
+  const sIndex = {};
+  rows.forEach(function (r) {
+    const sk = (r.season_id !== undefined && r.season_id !== null) ? r.season_id : r.season_name;
+    if (sIndex[sk] === undefined) { sIndex[sk] = seasons.length; seasons.push({ name: r.season_name, sets: [], idx: {} }); }
+    const sea = seasons[sIndex[sk]];
+    if (sea.idx[r.set_name] === undefined) { sea.idx[r.set_name] = sea.sets.length; sea.sets.push({ season: r.season_name, set: r.set_name, rows: [] }); }
+    sea.sets[sea.idx[r.set_name]].rows.push(r);
   });
-  return groups.map(function (g) {
-    const pod = h('div', { class: 'wpod' + (g.rows.length >= 3 ? ' pod3' : '') });
-    g.rows.forEach(function (r, i) {
-      const me = mineById[r.id];
-      const first = g.rows.length >= 3 && i === 0;   // 3 คนขึ้นไป: คนแรกอยู่บนกลาง
-      pod.appendChild(winnerCell(r, me, first));
-    });
-    const myRes = (sets || []).filter(function (x) {
-      return x.mode !== 'practice' && x.name === g.set && x.season_name === g.season && x.results && x.results.length;
-    })[0];
-    const canDetail = g.rows.some(function (r) { return r.can_detail; });
-    const card = h('div', { class: 'card wb' },
-      h('div', { class: 'wb-head' },
-        h('div', { class: 'wb-title' },
-          h('div', { class: 'wb-trophy', 'aria-hidden': 'true', text: '🏆' }),
-          h('div', null,
-            h('div', { class: 'name', text: g.set }),
-            h('div', { class: 'meta', text: 'Season: ' + g.season }))),
-        h('div', { class: 'wc-btns' },
-          canDetail ? btn('ghost small', 'ดูคะแนนและเวลารายข้อของผู้ชนะ', function () { showWinnersDetail(g); }) : null,
-          myRes ? btn('ghost small', 'ดูผลของฉัน', function () { showResult(myRes.results[0].attempt_id); }) : null)),
-      pod);
-    if (!g.rows.some(function (r) { return r.can_detail; })) {
-      card.appendChild(h('div', { class: 'hint', style: 'margin-top:10px', text: 'ดูเวลารายข้อของผู้ชนะได้เฉพาะผู้ที่ทำชุดนี้จนจบแล้ว' }));
-    }
-    return card;
+  const out = [];
+  seasons.forEach(function (sea) {
+    out.push(h('div', { class: 'sec', text: '📅 ' + sea.name }));
+    out.push(h('div', { class: 'wgrid' }, sea.sets.map(function (g) { return winnerBoardCard(g, mineById, sets); })));
   });
+  return out;
 }
 
 const AVATARS = ['🦊', '🐼', '🐯', '🐸', '🦁', '🐙', '🦉', '🐳', '🐰', '🐧'];
