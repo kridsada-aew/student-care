@@ -969,11 +969,11 @@ async function changeAllowance(s, studentId, extra, x) {
    ผู้ชนะ season: ตรวจและอนุมัติข้อความประกาศ (ขั้น 5.5)
    ===================================================================== */
 const WIN_STATUS = {
-  invited:  { t: 'รอผู้ชนะตอบ', c: 'gray' },
-  pending:  { t: 'รอครูตรวจ', c: 'mini' },
-  approved: { t: 'แสดงแล้ว', c: '' },
-  rejected: { t: 'ไม่อนุมัติ', c: 'gray' },
-  declined: { t: 'ผู้ชนะไม่ประสงค์ประกาศ', c: 'gray' }
+  invited:  { t: 'แสดงอันดับแล้ว (ยังไม่มีข้อความ)', c: 'gray' },
+  pending:  { t: 'ข้อความรอครูตรวจ', c: 'mini' },
+  approved: { t: 'แสดงอันดับ + ข้อความแล้ว', c: '' },
+  rejected: { t: 'ข้อความไม่อนุมัติ (อันดับยังแสดง)', c: 'gray' },
+  declined: { t: 'ซ่อนโดยครู', c: 'gray' }
 };
 
 function winLine(label, value, bold) {
@@ -1086,7 +1086,7 @@ async function showWinners(s, msg) {
       list.appendChild(h('div', { class: 'hint', style: 'margin:16px 4px 4px;font-weight:700', text: 'ชุด: ' + r.set_name }));
     }
     const st = WIN_STATUS[r.status] || { t: r.status, c: 'gray' };
-    const hasText = r.nickname || r.faculty || r.message;
+    const hasText = true;   // ชื่อที่แสดงมีเสมอ (ตั้งก่อนสอบ) จึงแสดงกล่องข้อมูลทุกแถว
     list.appendChild(h('div', { class: 'qitem' },
       h('div', { class: 'qid', text: 'อันดับ ' + r.rank }),
       h('div', { class: 'qmain' },
@@ -1095,7 +1095,7 @@ async function showWinners(s, msg) {
           (r.submitted_at ? '  •  ส่งข้อความ ' + fmtDT(r.submitted_at) : '') }),
         h('div', { class: 'qmeta' }, h('span', { class: 'tag ' + st.c, text: st.t })),
         hasText ? h('div', { style: 'margin-top:8px;padding:10px 12px;border-radius:10px;background:#f1f5f9' },
-          winLine('ชื่อ', r.nickname || '-', true),
+          winLine('ชื่อที่แสดง', r.nickname || '(ยังไม่ได้ตั้งชื่อ)', true),
           r.faculty ? winLine('คณะที่อยากเข้า', r.faculty) : null,
           r.message ? winLine('อยากบอกเพื่อนๆ / คำคม', r.message) : null) : null,
         r.status === 'rejected' && r.review_note
@@ -1103,7 +1103,9 @@ async function showWinners(s, msg) {
       h('div', { class: 'qact' },
         r.status === 'pending' ? btn('primary small', 'อนุมัติ', function () { reviewWinner(s, r, 'approve', null); }) : null,
         r.status === 'pending' ? btn('ghost small', 'ไม่อนุมัติ', function () { askRejectWinner(s, r); }) : null,
-        r.status === 'approved' ? btn('ghost small', 'ถอดออก', function () { askRejectWinner(s, r); }) : null)));
+        r.status === 'approved' ? btn('ghost small', 'ถอดข้อความ', function () { askRejectWinner(s, r); }) : null,
+        r.status !== 'declined' ? btn('ghost small', 'ซ่อนจากกระดาน', function () { askHideWinner(s, r); }) : null,
+        r.status === 'declined' ? btn('primary small', 'เอากลับมาแสดง', function () { reviewWinner(s, r, 'unhide', null); }) : null)));
   });
 
   const back = btn('ghost small', '‹ กลับรายการ season', function () { showSeasons(); });
@@ -1111,9 +1113,9 @@ async function showWinners(s, msg) {
     h('div', { class: 'topbar' }, back, h('div', { class: 'who', text: 'เข้าสู่ระบบ: ' + (SESS ? SESS.user.email : '') })),
     h('div', { class: 'card', style: 'margin-top:12px' },
       h('h3', { text: 'ผู้ชนะ: ' + s.name }),
-      h('div', { class: 'hint', text: 'รอครูตรวจ ' + pending + ' รายการ จากทั้งหมด ' + rows.length + ' รายการ' }),
+      h('div', { class: 'hint', text: 'ข้อความรอครูตรวจ ' + pending + ' รายการ จากผู้ชนะทั้งหมด ' + rows.length + ' คน' }),
       h('div', { class: 'hint', style: 'margin-top:6px',
-        text: 'อันดับ 1-3 ของแต่ละชุด Mini Test (คะแนนมากสุด เสมอกันดูเวลารวมน้อยกว่า) ข้อความจะแสดงให้นักเรียนที่ล็อกอินเห็นเมื่อกด \"อนุมัติ\" เท่านั้น ผู้ที่ทำชุดเดียวกันจะดูคะแนน เวลารายข้อ และกด \"ย้อนดูการสอบ\" ของผู้ชนะที่อนุมัติแล้วได้ (เห็นคำตอบที่ผู้ชนะเลือกในแต่ละข้อและลำดับการทำข้อสอบ) ผู้ชนะเลือกไม่ประกาศได้ และปลดล็อก season จะซ่อนประกาศทั้งหมดชั่วคราว' })),
+        text: 'อันดับ 1-3 ของแต่ละชุด Mini Test (คะแนนมากสุด เสมอกันดูเวลารวมน้อยกว่า) ระบบแสดงอันดับและ "ชื่อที่แสดง" (ที่นักเรียนตั้งก่อนสอบ) ทันทีเมื่อ season จบ ไม่ต้องรอครู ครูตรวจเฉพาะข้อความ (คณะ/คำคม) ที่ผู้ชนะเขียนทีหลัง กด "อนุมัติ" จึงจะแสดง ถ้าชื่อที่แสดงไม่เหมาะสม กด "ซ่อนจากกระดาน" ได้ (ผู้ชนะแก้เองไม่ได้) ผู้ที่ทำชุดเดียวกันจะดูคะแนน เวลารายข้อ และ "ย้อนดูการสอบ" ของผู้ชนะที่ไม่ถูกซ่อนได้ ปลดล็อก season จะซ่อนประกาศทั้งหมดชั่วคราว' })),
     msg ? h('div', { class: 'msgbox ok', text: msg }) : null,
     list));
 }
@@ -1137,6 +1139,23 @@ function askRejectWinner(s, r) {
   $('dlgBody').appendChild(note);
 }
 
+function askHideWinner(s, r) {
+  const note = h('input', {
+    type: 'text', maxlength: '200', 'aria-label': 'เหตุผล',
+    placeholder: 'เหตุผลที่ผู้ชนะจะเห็น เช่น ชื่อที่แสดงไม่เหมาะสม (ไม่บังคับ)',
+    style: 'margin-top:12px;width:100%;padding:10px 12px;border:1.5px solid #e2e8f0;border-radius:10px;font-size:15px'
+  });
+  showDialog({
+    icon: '🙈', title: 'ซ่อนจากกระดาน',
+    message: 'ซ่อนอันดับของ ' + (r.name || r.student_id) + ' ออกจากกระดานผู้ชนะและการย้อนดูการสอบ?\nผู้ชนะจะเห็นว่าถูกซ่อน แต่แก้เองไม่ได้ เอากลับมาแสดงได้ภายหลัง',
+    buttons: [
+      { text: 'ยกเลิก', cls: 'ghost', focus: true },
+      { text: 'ซ่อน', cls: 'danger', onClick: function () { reviewWinner(s, r, 'hide', note.value.trim()); } }
+    ]
+  });
+  $('dlgBody').appendChild(note);
+}
+
 async function reviewWinner(s, r, decision, note) {
   showBusy('กำลังบันทึก...');
   try { await rpc('exam_admin_review_winner', { p_winner_id: r.id, p_decision: decision, p_note: note || null }); }
@@ -1144,6 +1163,8 @@ async function reviewWinner(s, r, decision, note) {
   hideBusy();
   showWinners(s, decision === 'approve'
     ? 'อนุมัติแล้ว นักเรียนที่ล็อกอินจะเห็นข้อความนี้ในหน้ารายการข้อสอบ'
+    : decision === 'hide' ? 'ซ่อนจากกระดานแล้ว'
+    : decision === 'unhide' ? 'เอากลับมาแสดงแล้ว (ข้อความเดิมถูกล้าง ผู้ชนะเขียนใหม่ได้)'
     : 'บันทึกแล้ว นักเรียนจะเห็นเหตุผลและแก้ไขส่งใหม่ได้');
 }
 
