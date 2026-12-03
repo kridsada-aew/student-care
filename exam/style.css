@@ -627,3 +627,13 @@ body.qm-open { overflow: hidden; }
 .mt-v.na { font-size: 15px; font-weight: 600; color: var(--muted); }
 .mt-s { margin-top: 2px; font-size: 13px; color: #334155; }
 .wnick.anon { font-size: 16px; font-weight: 600; color: #94a3b8; }
+
+/* ---------- ชื่อที่แสดงเมื่อติดอันดับ (ขั้นที่ 4) ---------- */
+.namebar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 4px 0 10px; padding: 10px 14px;
+  border-radius: 12px; background: var(--primary-l); border: 1px solid #c7d2fe; }
+.namebar .nb-l { font-size: 14px; color: #3730a3; }
+.namebar .nb-v { font-size: 16px; color: var(--primary-d); overflow-wrap: anywhere; }
+.name-box { margin-top: 14px; padding: 14px; border-radius: 12px; background: var(--primary-l); border: 1px solid #c7d2fe; }
+.name-l { display: block; font-weight: 700; color: #3730a3; margin-bottom: 8px; }
+.name-input { width: 100%; box-sizing: border-box; padding: 10px 12px; border: 1.5px solid #e2e8f0; border-radius: 10px;
+  font-size: 16px; font-family: inherit; background: #fff; margin-top: 4px; }

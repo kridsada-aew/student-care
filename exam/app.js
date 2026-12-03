@@ -264,6 +264,7 @@ async function showList() {
 
   const sets = res.sets || [];
   LAST_SETS = sets;
+  S.displayName = res.display_name || '';
   const practice = sets.filter(function (s) { return s.mode === 'practice' && s.phase === 'open'; });
   const arena = sets.filter(function (s) { return s.mode === 'arena' && (s.phase === 'open' || s.phase === 'upcoming'); });
   const endedPractice = sets.filter(function (s) { return s.mode === 'practice' && s.phase !== 'open'; });
@@ -313,6 +314,14 @@ async function showList() {
     if (!list.length) box.appendChild(h('div', { class: 'hint', style: 'margin:8px 4px', text: emptyText }));
     list.forEach(function (s) { box.appendChild(setCard(s)); });
     body.appendChild(box);
+  }
+
+  // แถบ "ชื่อที่แสดงเมื่อติดอันดับ" (ตั้งตอนเริ่มสอบ แก้ได้ที่นี่)
+  function nameBar() {
+    return h('div', { class: 'namebar' },
+      h('span', { class: 'nb-l', text: '🏷️ ชื่อที่แสดงเมื่อคุณติดอันดับ 1-3:' }),
+      h('b', { class: 'nb-v', text: S.displayName || 'ยังไม่ได้ตั้ง (ตั้งตอนเริ่มสอบ)' }),
+      btn('ghost small', S.displayName ? 'แก้ไข' : 'ตั้งชื่อ', function () { editDisplayName(showList); }));
   }
 
   // Mini Test: จัดเป็นกลุ่มตาม season (หัวข้อ = ชื่อ season) เรียงชุดตามเวลาเปิด
@@ -374,7 +383,7 @@ async function showList() {
       }, t.label, t.dot ? h('span', { class: 'dot', 'aria-label': 'มีรายการที่ต้องทำ' }) : null));
     });
     body.appendChild(subBar);
-    if (LIST_SUB === 'open') seasonGroups(arena, 'ยังไม่มี ' + MINI_NAME + ' ที่เปิดอยู่');
+    if (LIST_SUB === 'open') { body.appendChild(nameBar()); seasonGroups(arena, 'ยังไม่มี ' + MINI_NAME + ' ที่เปิดอยู่'); }
     else drawWinners();
   }
 
@@ -415,6 +424,53 @@ function winnerPreview(w) {
   return h('div', { style: 'margin-top:8px;padding:10px 12px;border-radius:10px;background:#f1f5f9' }, winnerLines(w, true));
 }
 
+// ตั้ง/แก้ชื่อที่แสดงเมื่อติดอันดับ (ใช้ก่อนสอบ Mini Test และแก้ไขได้ภายหลัง)
+async function saveDisplayName(name) {
+  name = (name || '').trim();
+  if (!name) {
+    showDialog({ icon: 'ℹ️', title: 'ต้องใส่ชื่อที่แสดง', message: 'กรุณาใส่ชื่อที่จะแสดงเมื่อคุณติดอันดับ',
+      buttons: [{ text: 'ตกลง', cls: 'primary' }] });
+    return false;
+  }
+  if (name === S.displayName) return true;
+  showBusy('กำลังบันทึกชื่อ...');
+  let res;
+  try { res = await rpcRetry('exam_set_display_name', { p_token: S.token, p_name: name }); }
+  catch (e) {
+    hideBusy();
+    showDialog({ icon: '⚠️', title: 'บันทึกชื่อไม่สำเร็จ', message: 'ตรวจสอบอินเทอร์เน็ตแล้วลองใหม่',
+      buttons: [{ text: 'ตกลง', cls: 'primary' }] });
+    return false;
+  }
+  hideBusy();
+  if (res && res.expired) { showExpired(); return false; }
+  if (!res || !res.ok) {
+    showDialog({ icon: 'ℹ️', title: 'บันทึกชื่อไม่ได้', message: (res && res.message) || '',
+      buttons: [{ text: 'ตกลง', cls: 'primary' }] });
+    return false;
+  }
+  S.displayName = res.name;
+  return true;
+}
+
+function editDisplayName(after) {
+  const inp = h('input', { type: 'text', maxlength: '30', 'aria-label': 'ชื่อที่แสดงเมื่อติดอันดับ', class: 'name-input',
+    placeholder: 'เช่น ชื่อเล่น (ไม่เกิน 30 ตัวอักษร)' });
+  inp.value = S.displayName || '';
+  showDialog({
+    icon: '🏷️', title: 'ชื่อที่แสดงเมื่อติดอันดับ',
+    message: 'ใช้เป็นชื่อบนกระดานผู้ชนะที่นักเรียนทุกคนเห็น ไม่ต้องใช้ชื่อจริง และอย่าใส่ข้อมูลส่วนตัว เช่น เบอร์โทร ถ้าคุณติดอันดับไปแล้ว ชื่อบนกระดานจะไม่เปลี่ยนตาม',
+    buttons: [
+      { text: 'ยกเลิก', cls: 'ghost' },
+      { text: 'บันทึก', cls: 'primary', focus: true, onClick: async function () {
+        const ok = await saveDisplayName(inp.value);
+        if (ok) { if (after) after(); } else { editDisplayName(after); }
+      } }
+    ]
+  });
+  $('dlgBody').appendChild(inp);
+}
+
 // การ์ดของผู้ชนะเอง: แสดงตามสถานะ (ยังไม่ตอบ / รอครูตรวจ / แสดงแล้ว / ครูขอให้แก้ / เลือกไม่ประกาศ)
 function winnerMineCard(w) {
   const card = h('div', { class: 'card wm' },
@@ -422,65 +478,56 @@ function winnerMineCard(w) {
     h('div', { class: 'meta', text: 'Season: ' + w.season_name + '  •  ' + winnerScoreText(w) }));
   const acts = h('div', { class: 'resbtns' });
   function write(label) { return btn('primary small', label, function () { openWinnerForm(w); }); }
-  function decline(label) { return btn('ghost small', label, function () { askDeclineWinner(w); }); }
-
   function clearBtn(label) { return btn('ghost small', label, function () { askClearMessage(w); }); }
-  const hideBtn = function () { return decline('ซ่อนอันดับของฉัน'); };
+  const who = w.nickname ? ' ในชื่อ "' + w.nickname + '"' : '';
 
   if (w.status === 'invited') {
-    card.appendChild(h('div', { class: 'note', text: '✅ อันดับของคุณแสดงให้เพื่อนๆ เห็นแล้ว (แบบไม่ระบุชื่อ) เพื่อนที่ทำชุดเดียวกันย้อนดูการสอบของคุณได้ ถ้าอยากเพิ่มชื่อเล่น คณะ หรือคำคม เขียนทีหลังได้ ครูจะตรวจเฉพาะข้อความ' }));
-    acts.appendChild(write('เขียนข้อความ'));
-    acts.appendChild(hideBtn());
+    card.appendChild(h('div', { class: 'note', text: '✅ อันดับของคุณแสดงให้เพื่อนๆ เห็นแล้ว' + who + ' เพื่อนที่ทำชุดเดียวกันย้อนดูการสอบของคุณได้ ถ้าอยากเพิ่มคณะหรือคำคม เขียนทีหลังได้ ครูจะตรวจเฉพาะข้อความนั้น' }));
+    acts.appendChild(write('เขียนคณะ / คำคม'));
+    if (!w.nickname) acts.appendChild(btn('ghost small', 'ตั้งชื่อที่แสดง', function () { editDisplayName(showList); }));
   } else if (w.status === 'pending') {
-    card.appendChild(h('div', { class: 'note', text: '⏳ ส่งข้อความแล้ว รอครูตรวจ (ระหว่างนี้อันดับของคุณแสดงแบบไม่ระบุชื่อ)' }));
+    card.appendChild(h('div', { class: 'note', text: '⏳ ส่งข้อความแล้ว รอครูตรวจ (ระหว่างนี้อันดับของคุณแสดงตามปกติ แต่ยังไม่แสดงคณะ/คำคม)' }));
     card.appendChild(winnerPreview(w));
     acts.appendChild(write('แก้ไขข้อความ'));
     acts.appendChild(clearBtn('ลบข้อความ'));
-    acts.appendChild(hideBtn());
   } else if (w.status === 'approved') {
     card.appendChild(h('div', { class: 'note', text: '✅ ข้อความของคุณแสดงให้เพื่อนๆ เห็นแล้ว' }));
     card.appendChild(winnerPreview(w));
     acts.appendChild(write('แก้ไขข้อความ'));
     acts.appendChild(clearBtn('ลบข้อความ'));
-    acts.appendChild(hideBtn());
   } else if (w.status === 'rejected') {
-    card.appendChild(h('div', { class: 'note', text: 'ครูขอให้แก้ไขข้อความ' + (w.review_note ? ': ' + w.review_note : '') + ' (ระหว่างนี้อันดับของคุณแสดงแบบไม่ระบุชื่อ)' }));
-    if (w.nickname) card.appendChild(winnerPreview(w));
+    card.appendChild(h('div', { class: 'note', text: 'ครูขอให้แก้ไขข้อความ' + (w.review_note ? ': ' + w.review_note : '') + ' (ระหว่างนี้อันดับของคุณแสดงตามปกติ)' }));
+    if (w.faculty || w.message) card.appendChild(winnerPreview(w));
     acts.appendChild(write('แก้ไขและส่งใหม่'));
     acts.appendChild(clearBtn('ลบข้อความ'));
-    acts.appendChild(hideBtn());
-  } else {   // declined = ซ่อนอันดับ
-    card.appendChild(h('div', { class: 'note', text: 'คุณเลือกซ่อนอันดับ จึงไม่แสดงให้เพื่อนๆ เห็น (เปลี่ยนใจได้)' }));
-    acts.appendChild(clearBtn('แสดงอันดับของฉัน'));
-    acts.appendChild(write('เขียนข้อความและแสดง'));
+  } else {   // declined = ครูซ่อนไว้
+    card.appendChild(h('div', { class: 'note', text: 'ครูซ่อนอันดับนี้ไว้' + (w.review_note ? ': ' + w.review_note : '') + ' หากสงสัยให้ติดต่อครู' }));
   }
   card.appendChild(acts);
   return card;
 }
 
 function openWinnerForm(w, vals) {
-  vals = vals || { nickname: w.nickname || '', faculty: w.faculty || '', message: w.message || '' };
+  vals = vals || { faculty: w.faculty || '', message: w.message || '' };
   const st = 'width:100%;box-sizing:border-box;padding:10px 12px;border:1.5px solid #e2e8f0;' +
     'border-radius:10px;font-size:15px;font-family:inherit;margin-top:10px';
-  const nick = h('input', { type: 'text', maxlength: '30', 'aria-label': 'ชื่อเล่น', style: st,
-    placeholder: 'ชื่อที่จะแสดง เช่น ชื่อเล่น (ไม่เกิน 30 ตัวอักษร)' });
   const fac = h('input', { type: 'text', maxlength: '60', 'aria-label': 'คณะที่อยากเข้า', style: st,
     placeholder: 'คณะที่อยากเข้า (ไม่บังคับ)' });
   const msg = h('textarea', { maxlength: '140', rows: '3', 'aria-label': 'อยากบอกเพื่อนๆ หรือคำคม', style: st,
     placeholder: 'อยากบอกอะไรเพื่อนๆ หรือคำคม (ไม่บังคับ ไม่เกิน 140 ตัวอักษร)' });
-  nick.value = vals.nickname; fac.value = vals.faculty; msg.value = vals.message;
+  fac.value = vals.faculty; msg.value = vals.message;
   const cnt = h('div', { class: 'hint', style: 'text-align:right;margin-top:2px', text: msg.value.length + '/140' });
   msg.oninput = function () { cnt.textContent = msg.value.length + '/140'; };
 
   showDialog({
-    icon: '🏆', title: 'ข้อความถึงเพื่อนๆ',
-    message: 'ครูจะตรวจข้อความก่อนแสดง ชื่อเล่น คณะ และข้อความนี้นักเรียนทุกคนที่ล็อกอินเห็นได้ และจะแสดงคู่กับการสอบของคุณที่เพื่อนๆ ย้อนดูได้ (คะแนน เวลา คำตอบที่เลือก ลำดับการทำข้อสอบ) ระหว่างรอตรวจ อันดับของคุณยังแสดงแบบไม่ระบุชื่อ อย่าใส่ข้อมูลส่วนตัว เช่น เบอร์โทร',
+    icon: '🏆', title: 'คณะและคำคมถึงเพื่อนๆ',
+    message: 'ครูจะตรวจข้อความก่อนแสดง คณะและข้อความนี้นักเรียนทุกคนที่ล็อกอินเห็นได้ ระหว่างรอตรวจ อันดับและชื่อของคุณแสดงตามปกติ อย่าใส่ข้อมูลส่วนตัว เช่น เบอร์โทร',
     buttons: [
       { text: 'ยกเลิก', cls: 'ghost' },
       { text: 'ส่งให้ครูตรวจ', cls: 'primary', focus: true, onClick: function () {
-        const v = { nickname: nick.value.trim(), faculty: fac.value.trim(), message: msg.value.trim() };
-        if (!v.nickname) {
-          showDialog({ icon: 'ℹ️', title: 'ต้องใส่ชื่อเล่น', message: 'กรุณาใส่ชื่อเล่นที่จะแสดงในประกาศ',
+        const v = { faculty: fac.value.trim(), message: msg.value.trim() };
+        if (!v.faculty && !v.message) {
+          showDialog({ icon: 'ℹ️', title: 'ยังไม่ได้เขียนอะไร', message: 'ใส่คณะหรือคำคมอย่างน้อยหนึ่งอย่าง หรือปิดหน้านี้ได้เลย อันดับของคุณแสดงอยู่แล้ว',
             buttons: [{ text: 'ตกลง', cls: 'primary', onClick: function () { openWinnerForm(w, v); } }] });
           return;
         }
@@ -489,7 +536,7 @@ function openWinnerForm(w, vals) {
     ]
   });
   const body = $('dlgBody');
-  body.appendChild(nick); body.appendChild(fac); body.appendChild(msg); body.appendChild(cnt);
+  body.appendChild(fac); body.appendChild(msg); body.appendChild(cnt);
 }
 
 async function submitWinner(w, v) {
@@ -497,7 +544,7 @@ async function submitWinner(w, v) {
   let res;
   try {
     res = await rpcRetry('exam_winner_submit', {
-      p_token: S.token, p_winner_id: w.id, p_nickname: v.nickname, p_faculty: v.faculty, p_message: v.message });
+      p_token: S.token, p_winner_id: w.id, p_nickname: w.nickname || '', p_faculty: v.faculty, p_message: v.message });
   } catch (e) {
     hideBusy();
     showDialog({ icon: '⚠️', title: 'ส่งไม่สำเร็จ', message: 'ตรวจสอบอินเทอร์เน็ตแล้วลองใหม่',
@@ -516,25 +563,11 @@ async function submitWinner(w, v) {
     buttons: [{ text: 'ตกลง', cls: 'primary', onClick: showList }] });
 }
 
-// ซ่อนอันดับ (declined): ไม่แสดงอันดับ/การสอบของเราให้ใครเห็น และลบข้อความที่เคยกรอก
-function askDeclineWinner(w) {
-  showDialog({
-    icon: '🙈', title: 'ซ่อนอันดับของฉัน',
-    message: 'อันดับ ข้อความ และการสอบของคุณจะไม่แสดงให้เพื่อนๆ เห็น และข้อความที่เคยกรอกจะถูกลบ เปลี่ยนใจกลับมาแสดงได้ภายหลัง',
-    buttons: [
-      { text: 'ยกเลิก', cls: 'ghost', focus: true },
-      { text: 'ยืนยัน', cls: 'primary', onClick: function () { winnerAction('exam_winner_decline', w); } }
-    ]
-  });
-}
-
-// ลบข้อความ/ชื่อเล่น/คณะ (ยังแสดงอันดับแบบไม่ระบุชื่อ) หรือเอาอันดับกลับมาแสดงหลังซ่อนไว้
+// ลบคณะ/คำคม (ชื่อที่แสดงและอันดับยังอยู่)
 function askClearMessage(w) {
-  const wasHidden = w.status === 'declined';
-  if (wasHidden) { winnerAction('exam_winner_clear_message', w); return; }
   showDialog({
     icon: '🧹', title: 'ลบข้อความ',
-    message: 'ชื่อเล่น คณะ และข้อความของคุณจะถูกลบ อันดับของคุณยังแสดงให้เพื่อนๆ เห็นแบบไม่ระบุชื่อ',
+    message: 'คณะและคำคมของคุณจะถูกลบ อันดับและชื่อที่แสดงของคุณยังอยู่ตามเดิม',
     buttons: [
       { text: 'ยกเลิก', cls: 'ghost', focus: true },
       { text: 'ยืนยัน', cls: 'primary', onClick: function () { winnerAction('exam_winner_clear_message', w); } }
@@ -1263,17 +1296,34 @@ function showRules(s) {
     if (s.attempts_used >= 1) rules.push('นี่คือรอบที่ ' + (s.attempts_used + 1) + ' เวลาที่ลดลงส่วนหนึ่งอาจมาจากการจำข้อได้');
   }
 
-  const startBtn = btn('primary', 'เริ่มทำข้อสอบ', function (ev) {
-    startAttempt(s, isArena ? chk.checked : false, ev.currentTarget);
-  });
   let chk = { checked: true };
+  let nameIn = null;
+  const startBtn = btn('primary', 'เริ่มทำข้อสอบ', async function (ev) {
+    const button = ev.currentTarget;
+    if (isArena) {
+      button.disabled = true;
+      const ok = await saveDisplayName(nameIn.value);
+      if (!ok) { button.disabled = false; return; }
+    }
+    startAttempt(s, isArena ? chk.checked : false, button);
+  });
   const extra = [];
   if (isArena) {
+    nameIn = h('input', { type: 'text', id: 'dispName', maxlength: '30', 'aria-label': 'ชื่อที่แสดงเมื่อติดอันดับ',
+      placeholder: 'เช่น ชื่อเล่น (ไม่เกิน 30 ตัวอักษร)', class: 'name-input' });
+    nameIn.value = S.displayName || '';
+    const refresh = function () { startBtn.disabled = !(chk.checked && nameIn.value.trim()); };
     chk = h('input', { type: 'checkbox', id: 'acceptRules' });
-    chk.onchange = function () { startBtn.disabled = !chk.checked; };
+    chk.onchange = refresh;
+    nameIn.oninput = refresh;
     startBtn.disabled = true;
+    extra.push(h('div', { class: 'name-box' },
+      h('label', { for: 'dispName', class: 'name-l', text: 'ชื่อที่จะแสดงเมื่อคุณติดอันดับ 1-3' }),
+      nameIn,
+      h('div', { class: 'hint', text: 'ใช้เป็นชื่อบนกระดานผู้ชนะที่นักเรียนทุกคนเห็น ไม่ต้องใช้ชื่อจริง และอย่าใส่ข้อมูลส่วนตัว เช่น เบอร์โทร แก้ไขได้ภายหลังที่หน้ารายการ' })));
     extra.push(h('label', { class: 'accept', for: 'acceptRules' }, chk,
       h('span', { text: 'ฉันรับทราบกติกา และจะไม่บอกเฉลยต่อจนกว่า season จะจบ' })));
+    refresh();
   }
 
   mount(h('div', { class: 'wrap' },
@@ -1306,6 +1356,13 @@ async function startAttempt(set, accept, button) {
   }
   hideBusy();
   if (res && res.expired) { showExpired(); return; }
+  if (res && res.need_name) {
+    if (button) button.disabled = false;
+    S.displayName = '';
+    showDialog({ icon: '🏷️', title: 'ตั้งชื่อที่แสดงก่อน', message: res.message || '',
+      buttons: [{ text: 'ตั้งชื่อ', cls: 'primary', onClick: function () { showRules(set); } }] });
+    return;
+  }
   if (!res || !res.ok) {
     if (button) button.disabled = false;
     showDialog({
