@@ -733,3 +733,17 @@ body.qm-open { overflow: hidden; }
   .wdet .wrow { opacity: 1; animation: none; }
   .wdet .wrow .wbar i { width: var(--w); animation: none; }
 }
+
+
+/* ---------- ขั้นที่ 7: อันดับรวมทั้ง season ---------- */
+.wgrid.wgrid-one { grid-template-columns: 1fr; margin-bottom: 4px; }
+.wgrid .card.wb.overall .wb-head { background: linear-gradient(135deg, #0f766e, #0d9488 60%, #14b8a6); }
+.wb-sub { margin: 2px 0 0; color: rgba(255, 255, 255, .92); font-size: 13px; }
+.wscore { margin-top: 8px; display: flex; flex-direction: column; gap: 2px; font-size: 14px; color: #475569; }
+.wscore b { font-size: 18px; color: #0f172a; }
+.wpod2 .wcell.first .wscore b { font-size: 24px; }
+.obreak { margin: 0 16px 14px; padding: 10px 12px; border-radius: 14px; background: #f8fafc; border: 1px solid #e2e8f0; display: grid; gap: 10px; }
+.obreak[hidden] { display: none; }
+.ob-who { font-weight: 700; }
+.ob-sets { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 2px; font-size: 14px; color: #475569; }
+.ob-set { white-space: nowrap; }

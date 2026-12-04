@@ -273,6 +273,8 @@ async function showList() {
 
   const mine = win ? (win.mine || []) : [];
   const board = win ? (win.board || []) : [];
+  const overall = win ? (win.overall || []) : [];            // อันดับรวมทั้ง season (Top 3)
+  const overallMine = win ? (win.overall_mine || []) : [];   // อันดับรวมของตัวเอง
   // สิ่งที่ผู้ชนะต้องทำ: ยังไม่ได้ตอบ หรือครูขอให้แก้ข้อความ (ใช้ทำจุดแดง)
   const todo = mine.filter(function (w) { return w.status === 'invited' || w.status === 'rejected'; }).length;
 
@@ -284,6 +286,8 @@ async function showList() {
   }
   board.forEach(function (r) { noteSeason(r.season_id, r.season_name, r.season_ends_at); });
   mine.forEach(function (r) { noteSeason(r.season_id, r.season_name, r.season_ends_at); });
+  overall.forEach(function (r) { noteSeason(r.season_id, r.season_name, r.season_ends_at); });
+  overallMine.forEach(function (r) { noteSeason(r.season_id, r.season_name, r.season_ends_at); });
   endedArena.forEach(function (x) { if (x.season_ends_at && new Date(x.season_ends_at).getTime() <= nowMs) noteSeason(x.season_id, x.season_name, x.season_ends_at); });
   const seasonOrder = Object.keys(seasonsSeen).map(function (k) { return seasonsSeen[k]; })
     .sort(function (a, b) { return new Date(b.ends || 0) - new Date(a.ends || 0); });
@@ -373,17 +377,18 @@ async function showList() {
     const cur = scope === 'cur';
     const pick = function (x) { return cur ? inCur(x) : !inCur(x); };
     const bRows = board.filter(pick);
+    const oRows = overall.filter(pick);
     // การ์ดของตัวเอง (กระชับ): ทุกสถานะ เพื่อให้เขียน/แก้/ลบข้อความได้ตลอด
     const myRows = mine.filter(pick);
     if (myRows.length) {
       body.appendChild(h('div', { class: 'sec', text: '🏆 ยินดีด้วย คุณเป็นผู้ชนะ' }));
       body.appendChild(h('div', { class: 'wmines' }, myRows.map(winnerMineCard)));
     }
-    if (!bRows.length) {
+    if (!bRows.length && !oRows.length) {
       body.appendChild(h('div', { class: 'hint', style: 'margin:12px 4px',
         text: cur ? 'ยังไม่มีการประกาศผู้ชนะ จะแสดงทันทีเมื่อ season จบเวลา' : 'ยังไม่มีผลของรอบก่อนหน้า' }));
     } else {
-      winnerSeasonBlocks(bRows, mine, sets).forEach(function (n) { body.appendChild(n); });
+      winnerSeasonBlocks(bRows, mine, sets, oRows, overallMine.filter(pick)).forEach(function (n) { body.appendChild(n); });
     }
     const onBoard = {};
     board.forEach(function (r) { onBoard[r.season_name + '||' + r.set_name] = true; });
@@ -1317,23 +1322,90 @@ function winnerBoardCard(g, mineById, sets) {
   return card;
 }
 
-// จัดกลุ่มตาม season: หัวข้อ season แล้วกระดานของแต่ละชุดวางเคียงกัน
-function winnerSeasonBlocks(rows, mine, sets) {
+// อันดับรวมทั้ง season: ผู้ชนะหนึ่งคน (คะแนนรวม + เวลารวม) ตัวเด่นเหมือนกระดานรายชุด
+function overallCell(r, first) {
+  const rk = r.rank >= 1 && r.rank <= 3 ? r.rank : 3;
+  return h('div', { class: 'wcell r' + rk + (first ? ' first' : '') + (r.is_me ? ' me' : '') },
+    first ? h('div', { class: 'crown', 'aria-hidden': 'true', text: '👑' }) : null,
+    h('div', { class: 'wmedal', 'aria-hidden': 'true', text: MEDAL[r.rank] || '🏅' }),
+    h('div', { class: 'wcell-head' }, 'อันดับ ' + r.rank, r.is_me ? h('span', { class: 'tag', text: 'คุณ' }) : null),
+    h('div', { class: 'wnick' + (r.nickname ? '' : ' anon'), text: r.nickname || 'ไม่ระบุชื่อ' }),
+    h('div', { class: 'wscore' },
+      h('b', { text: r.score + '/' + r.total + ' ข้อ' }),
+      h('span', { text: 'เวลารวม ' + fmtClock(r.total_secs) })));
+}
+
+// การ์ดอันดับรวมของหนึ่ง season: Top 3 + ปุ่มดูคะแนนรายชุด + อันดับของฉัน
+function overallCard(seasonName, rows, myOverall) {
+  const first = rows[0];
+  const rest = rows.slice(1);
+  const setNames = ((first && first.detail) || []).map(function (d) { return d.set_name; }).join(' + ');
+  const pod = h('div', { class: 'wpod2' },
+    overallCell(first, true),
+    rest.length ? h('div', { class: 'wsides' }, rest.map(function (r) { return overallCell(r, false); })) : null);
+
+  const brk = h('div', { class: 'obreak' });
+  brk.hidden = true;
+  rows.forEach(function (r) {
+    brk.appendChild(h('div', { class: 'ob-row' },
+      h('div', { class: 'ob-who', text: (MEDAL[r.rank] || '#' + r.rank) + ' ' + (r.nickname || 'ไม่ระบุชื่อ') + (r.is_me ? ' (คุณ)' : '') }),
+      h('div', { class: 'ob-sets' }, (r.detail || []).map(function (d) {
+        return h('span', { class: 'ob-set', text: d.set_name + '  ' + d.score + '/' + d.total + '  (' + fmtClock(d.secs) + ')' });
+      }))));
+  });
+  const toggle = btn('ghost small', 'ดูคะแนนรายชุด', function (ev) {
+    const open = brk.hidden;
+    brk.hidden = !open;
+    ev.currentTarget.textContent = open ? 'ซ่อนคะแนนรายชุด' : 'ดูคะแนนรายชุด';
+  });
+
+  const inTop = rows.some(function (r) { return r.is_me; });
+  let foot = null;
+  if (myOverall && !inTop) {
+    foot = 'อันดับรวมของคุณ: อันดับ ' + myOverall.rank + ' จาก ' + myOverall.n + ' คน  •  ' + myOverall.score + '/' + myOverall.total + ' ข้อ  •  เวลารวม ' + fmtClock(myOverall.total_secs);
+  } else if (!myOverall) {
+    foot = 'อันดับรวมนับเฉพาะผู้ที่สอบครบทุกชุดของ season นี้';
+  }
+  return h('div', { class: 'card wb overall' },
+    h('div', { class: 'wb-head' },
+      h('div', { class: 'wb-title' },
+        h('div', { class: 'wb-trophy', 'aria-hidden': 'true', text: '🏁' }),
+        h('div', null,
+          h('div', { class: 'name', text: 'อันดับรวมทั้ง season' }),
+          h('div', { class: 'hint wb-sub', text: setNames ? setNames + ' • สอบครบทุกชุด เรียงตามจำนวนข้อที่ถูก เสมอกันดูเวลารวม' : 'สอบครบทุกชุด' }))),
+      h('div', { class: 'wc-btns' }, toggle)),
+    pod,
+    brk,
+    foot ? h('div', { class: 'hint', style: 'margin:0;padding:0 16px 14px', text: foot }) : null);
+}
+
+// จัดกลุ่มตาม season: หัวข้อ season > อันดับรวม (ถ้ามี) > กระดานของแต่ละชุดวางเคียงกัน
+function winnerSeasonBlocks(rows, mine, sets, overallRows, overallMine) {
   const mineById = {};
   (mine || []).forEach(function (w) { mineById[w.id] = w; });
   const seasons = [];
   const sIndex = {};
-  rows.forEach(function (r) {
+  function seasonOf(r) {
     const sk = (r.season_id !== undefined && r.season_id !== null) ? r.season_id : r.season_name;
-    if (sIndex[sk] === undefined) { sIndex[sk] = seasons.length; seasons.push({ name: r.season_name, sets: [], idx: {} }); }
-    const sea = seasons[sIndex[sk]];
+    if (sIndex[sk] === undefined) { sIndex[sk] = seasons.length; seasons.push({ id: r.season_id, name: r.season_name, sets: [], idx: {}, overall: [] }); }
+    return seasons[sIndex[sk]];
+  }
+  rows.forEach(function (r) {
+    const sea = seasonOf(r);
     if (sea.idx[r.set_name] === undefined) { sea.idx[r.set_name] = sea.sets.length; sea.sets.push({ season: r.season_name, set: r.set_name, rows: [] }); }
     sea.sets[sea.idx[r.set_name]].rows.push(r);
   });
+  (overallRows || []).forEach(function (r) { seasonOf(r).overall.push(r); });
   const out = [];
   seasons.forEach(function (sea) {
     out.push(h('div', { class: 'sec', text: '📅 ' + sea.name }));
-    out.push(h('div', { class: 'wgrid' }, sea.sets.map(function (g) { return winnerBoardCard(g, mineById, sets); })));
+    if (sea.overall.length) {
+      const my = (overallMine || []).filter(function (m) { return m.season_id === sea.id; })[0] || null;
+      out.push(h('div', { class: 'wgrid wgrid-one' }, overallCard(sea.name, sea.overall, my)));
+    }
+    if (sea.sets.length) {
+      out.push(h('div', { class: 'wgrid' }, sea.sets.map(function (g) { return winnerBoardCard(g, mineById, sets); })));
+    }
   });
   return out;
 }
