@@ -1185,7 +1185,7 @@ async function showWinnerDetail(r) {
     h('div', { class: 'hint', style: 'margin:10px 4px', text: 'แถบแสดงสัดส่วนเวลาของแต่ละข้อเทียบกับข้อที่ใช้เวลานานที่สุด ลองเทียบกับตาราง Top 3 ในหน้า "ดูผลของฉัน" เพื่อดูว่าผู้ชนะแบ่งเวลาต่างจากคุณตรงไหน' })));
 }
 
-// หน้ารวมคะแนน/เวลารายข้อของผู้ชนะทุกคนในชุดเดียวกัน (ใช้ exam_winner_detail ต่อคน แล้วเอามาวางเทียบกันในตารางเดียว)
+// หน้าคะแนน/เวลารายข้อของผู้ชนะในชุดเดียวกัน: โหลดทุกคนไว้ก่อน แล้วเลือกดูทีละคน (แถวไล่ขึ้นพร้อม animation)
 async function showWinnersDetail(g) {
   const list = g.rows.filter(function (r) { return r.can_detail; });
   showBusy('กำลังโหลด...');
@@ -1207,39 +1207,74 @@ async function showWinnersDetail(g) {
     return;
   }
 
-  const first = all[0].questions || [];
-  const head = h('tr', null, h('th', { class: 'rowh', text: '' }), all.map(function (res) {
-    return h('th', { class: res.is_me ? 'curcol' : '' },
-      (MEDAL[res.rank] || '#' + res.rank) + ' ' + (res.nickname || 'ไม่ระบุชื่อ'),
-      h('small', { text: 'อันดับ ' + res.rank + (res.is_me ? ' (คุณ)' : '') }));
-  }));
-  const rows = [
-    h('tr', null, h('th', { class: 'rowh', text: 'คะแนน' }),
-      all.map(function (res) { return h('td', { class: res.is_me ? 'curcol' : '', text: res.score + '/' + res.total }); })),
-    h('tr', null, h('th', { class: 'rowh', text: 'เวลารวม' }),
-      all.map(function (res) { return h('td', { class: res.is_me ? 'curcol' : '', text: fmtClock(res.total_secs) }); }))
-  ];
-  first.forEach(function (fq) {
-    rows.push(h('tr', null, h('th', { class: 'rowh', text: 'ข้อ ' + fq.q_order }), all.map(function (res) {
-      const q = (res.questions || []).filter(function (x) { return x.q_order === fq.q_order; })[0];
-      if (!q) return h('td', { text: '–' });
-      const mark = q.correct ? '✓ ' : q.answered ? '✗ ' : '– ';
-      const sub = q.skip_return ? '↩ ข้ามก่อนแล้วกลับมาตอบ' : (q.visits > 1 ? 'เปิด ' + q.visits + ' ครั้ง' : '');
-      return h('td', { class: (res.is_me ? 'curcol ' : '') + (q.correct ? 'ok' : q.answered ? 'bad' : '') },
-        h('div', { text: !q.answered && !q.secs ? '–' : mark + fmtClock(q.secs) }),
-        sub ? h('div', { class: 'tp-sub', text: sub }) : null);
-    })));
-  });
+  // แสดงทีละคน: เลือกผู้ชนะด้านบน แล้วแถวรายข้อของคนนั้นไล่ขึ้นมาทีละแถวพร้อมแถบเวลาที่ค่อยๆ ยาวขึ้น
+  let curIdx = 0;
+  const tabs = h('div', { class: 'wtabs', role: 'tablist', 'aria-label': 'เลือกผู้ชนะที่จะดู' });
+  const stage = h('div', { class: 'wdet', 'aria-live': 'polite' });
 
-  mount(h('div', { class: 'wrap wide' },
+  function renderTabs() {
+    tabs.textContent = '';
+    all.forEach(function (res, i) {
+      tabs.appendChild(h('button', { type: 'button', role: 'tab', class: 'wtab' + (i === curIdx ? ' on' : ''),
+        'aria-selected': i === curIdx ? 'true' : 'false',
+        onclick: function () { if (i === curIdx) return; curIdx = i; renderTabs(); renderStage(); } },
+        h('span', { class: 'wt-m', 'aria-hidden': 'true', text: MEDAL[res.rank] || '#' + res.rank }),
+        h('span', { class: 'wt-n', text: res.nickname || 'ไม่ระบุชื่อ' }),
+        res.is_me ? h('span', { class: 'tag', text: 'คุณ' }) : null));
+    });
+  }
+
+  function renderStage() {
+    const res = all[curIdx];
+    const r = list[curIdx];
+    const qs = res.questions || [];
+    stage.textContent = '';
+    const maxSecs = Math.max.apply(null, [1].concat(qs.map(function (q) { return q.secs; })));
+    const nRight = qs.filter(function (q) { return q.correct; }).length;
+    const nRevisit = qs.filter(function (q) { return q.visits > 1; }).length;
+    const nSkipReturn = qs.filter(function (q) { return q.skip_return; }).length;
+    const avg = qs.length ? Math.round(qs.reduce(function (acc, q) { return acc + q.secs; }, 0) / qs.length) : 0;
+
+    stage.appendChild(h('div', { class: 'wd-head' },
+      h('div', { class: 'wd-title', text: (MEDAL[res.rank] || '#' + res.rank) + ' อันดับ ' + res.rank + '  ' + (res.nickname || 'ไม่ระบุชื่อ') + (res.is_me ? ' (คุณ)' : '') }),
+      res.faculty ? h('div', { class: 'hint', style: 'margin:2px 0 0', text: 'คณะที่อยากเข้า: ' + res.faculty }) : null));
+    stage.appendChild(h('div', { class: 'stats' },
+      h('div', { class: 'stat' }, h('div', { class: 'sv', text: res.score + '/' + res.total }), h('div', { class: 'sl', text: 'คะแนน' })),
+      h('div', { class: 'stat' }, h('div', { class: 'sv', text: fmtClock(res.total_secs) }), h('div', { class: 'sl', text: 'เวลารวม' })),
+      h('div', { class: 'stat' }, h('div', { class: 'sv', text: fmtClock(avg) }), h('div', { class: 'sl', text: 'เฉลี่ยต่อข้อ' }))));
+    stage.appendChild(h('div', { class: 'hint', style: 'margin:8px 4px 0',
+      text: 'กลับมาดูข้อเดิม ' + nRevisit + ' ข้อ  •  ข้ามแล้วกลับมาทำ ' + nSkipReturn + ' ข้อ  •  ถูก ' + nRight + ' ข้อ' }));
+
+    const rows = h('div', { class: 'wrows' });
+    qs.forEach(function (q, i) {
+      const cls = q.correct ? 'ok' : (q.answered ? 'bad' : 'na');
+      const visitTxt = q.visits > 1 ? 'เข้า ' + q.visits + ' รอบ' + (q.skip_return ? ' (ข้ามแล้วกลับมาทำ)' : '') : (q.visits === 1 ? '1 รอบ' : '');
+      rows.appendChild(h('div', { class: 'wrow ' + cls, style: '--i:' + i + ';--w:' + Math.max(q.secs > 0 ? 3 : 0, Math.round(100 * q.secs / maxSecs)) + '%' },
+        h('div', { class: 'wq', text: 'ข้อ ' + q.q_order }),
+        h('div', { class: 'wmid2' },
+          h('div', { class: 'wtop' },
+            h('span', { class: 'wmk', text: q.correct ? '✓ ถูก' : (q.answered ? '✗ ผิด' : '– ว่าง') }),
+            h('span', { class: 'wtm', text: q.secs > 0 ? fmtClock(q.secs) : '–' })),
+          h('div', { class: 'wbar' }, h('i')),
+          visitTxt ? h('div', { class: 'wsubt', text: visitTxt }) : null)));
+    });
+    stage.appendChild(rows);
+
+    stage.appendChild(h('div', { style: 'margin-top:14px' },
+      btn('primary', '🎬 ย้อนดูการสอบ' + (res.is_me ? '' : ' เทียบกับของคุณ'), function () {
+        showWinnerReplay(r, function () { showWinnersDetail(g); });
+      })));
+    stage.appendChild(h('div', { class: 'hint', style: 'margin:10px 4px 0',
+      text: 'แถบแสดงสัดส่วนเวลาของแต่ละข้อเทียบกับข้อที่ผู้ชนะคนนี้ใช้เวลานานที่สุด เทียบกับของคุณได้ที่ปุ่มย้อนดูการสอบ หรือในหน้า "ดูผลของฉัน"' }));
+  }
+
+  renderTabs();
+  renderStage();
+  mount(h('div', { class: 'wrap' },
     h('div', { class: 'topbar' }, h('a', { class: 'back', href: '#/', onclick: function (e) { e.preventDefault(); showList(); }, text: '‹ กลับหน้าประกาศผล' })),
     h('div', { class: 'page-title', text: 'คะแนนและเวลารายข้อของผู้ชนะ' }),
-    h('div', { class: 'hint', style: 'margin:2px 4px 0', text: g.set + '  •  Season: ' + g.season }),
-    h('div', { class: 'cmp-wrap' }, h('table', { class: 'cmp' }, h('thead', null, head), h('tbody', null, rows))),
-    h('div', { style: 'margin-top:14px' },
-      btn('primary', '🎬 ย้อนดูการสอบเทียบกับของคุณ', function () {
-        showWinnerReplay(list[0], function () { showWinnersDetail(g); });
-      }))));
+    h('div', { class: 'hint', style: 'margin:2px 4px 8px', text: g.set + '  •  Season: ' + g.season }),
+    tabs, stage));
 }
 
 // กระดานผู้ชนะ: จัดกลุ่มตาม season + ชุดสอบ แล้ววางเป็นโพเดียม (อันดับ 1 บนกลาง อันดับถัดไปแถวล่างซ้าย-ขวา)
@@ -2078,8 +2113,8 @@ function renderResult(res, scrollToList) {
   if (fl.tab_hidden > 0) notes.push('ออกจากหน้าจอ ' + fl.tab_hidden + ' ครั้ง (เวลายังนับต่อ)');
   if (notes.length) root.appendChild(h('div', { class: 'noteline', text: 'หมายเหตุ: ' + notes.join(' • ') }));
 
-  // โหมดฝึก: ตารางผลรายข้อ (รอบเป็นคอลัมน์ ข้อเป็นแถว กดชื่อรอบเพื่อดูรอบนั้น กดชื่อข้อเพื่อดูโจทย์+เฉลย)
-  // ป้ายพฤติกรรม (ข้ามก่อนแล้วกลับมาตอบ / เปิดกี่ครั้ง / ติดดาว) อยู่ในช่องของรอบที่กำลังดู
+  // โหมดฝึก: ผลรายข้อของ "รอบที่กำลังดู" รอบเดียว (เลือกสลับรอบได้ด้านบน) แยกเป็นแถวต่อข้อ
+  // ถ้ามีรอบก่อนหน้า จะมีบรรทัดสรุปเทียบรอบก่อน และตัวเลขเล็กๆ ของรอบก่อนในแต่ละข้อ
   if (!isMini) {
     const multi = !!(res.compare && res.compare.length > 1);
     const cmp = multi ? res.compare : [{
@@ -2087,29 +2122,36 @@ function renderResult(res, scrollToList) {
       score: sm.score, time_secs: sm.time_secs,
       per_q: qs.map(function (q) { return { correct: q.result === 'correct', answered: !!q.my_answer, secs: q.secs }; })
     }];
-    const nq = cmp[0].per_q.length;
+    const curAtt = cmp.filter(function (c) { return c.is_current; })[0] || cmp[0];
+    const prevAtt = cmp.filter(function (c) { return c.attempt_no < curAtt.attempt_no; })
+      .sort(function (x, y) { return y.attempt_no - x.attempt_no; })[0] || null;
+    const nq = qs.length;
 
-    root.appendChild(h('div', { class: 'sec', id: 'qlist', text: multi ? 'เทียบกับรอบอื่นของคุณ' : 'ผลรายข้อ' }));
-    root.appendChild(h('div', { class: 'hint', style: 'margin:2px 4px 0', text: 'แตะ \"ข้อ ...\" เพื่อดูโจทย์และเฉลย' }));
+    root.appendChild(h('div', { class: 'sec', id: 'qlist', text: 'ผลรายข้อ' }));
 
-    const head = h('tr', null, h('th', { class: 'rowh', text: '' }),
-      cmp.map(function (c) {
-        return h('th', { class: c.is_current ? 'curcol' : '' },
-          c.is_current
-            ? h('span', { class: 'cur-r', text: 'รอบที่ ' + c.attempt_no + (multi ? ' (กำลังดู)' : '') })
-            : h('button', { type: 'button', class: 'rb', text: 'รอบที่ ' + c.attempt_no,
-                            onclick: function () { showResult(c.attempt_id, true); } }));
-      }));
-
-    function cmpRow(labelNode, cellFn) {
-      return h('tr', null, h('th', { class: 'rowh' }, labelNode),
+    if (multi) {
+      root.appendChild(h('div', { class: 'rpills', role: 'tablist', 'aria-label': 'เลือกรอบที่จะดู' },
         cmp.map(function (c) {
-          const cell = cellFn(c);
-          return h('td', { class: (c.is_current ? 'curcol ' : '') + (cell.cls || '') },
-            h('div', { text: cell.text }),
-            (cell.subs || []).map(function (t) { return h('div', { class: 'tp-sub', text: t }); }));
-        }));
+          const on = c.is_current;
+          return h('button', { type: 'button', role: 'tab', class: 'rpill' + (on ? ' on' : ''), 'aria-selected': on ? 'true' : 'false',
+            onclick: on ? null : function () { showResult(c.attempt_id, true); } },
+            h('span', { class: 'rp-n', text: 'รอบที่ ' + c.attempt_no }),
+            h('span', { class: 'rp-s', text: c.score + '/' + nq + '  •  ' + fmtClock(c.time_secs) }));
+        })));
     }
+
+    if (prevAtt) {
+      const dScore = curAtt.score - prevAtt.score;
+      const dTime = Math.round(curAtt.time_secs - prevAtt.time_secs);
+      const scoreTxt = dScore === 0 ? 'คะแนนเท่าเดิม' : (dScore > 0 ? 'คะแนน +' + dScore : 'คะแนน ' + dScore);
+      const timeTxt = dTime === 0 ? 'เวลารวมเท่าเดิม' : (dTime < 0 ? 'เร็วขึ้น ' + fmtClock(-dTime) : 'ช้าลง ' + fmtClock(dTime));
+      root.appendChild(h('div', { class: 'vsprev' },
+        h('b', { text: 'เทียบกับรอบที่ ' + prevAtt.attempt_no + ': ' }),
+        h('span', { text: scoreTxt + '  •  ' + timeTxt })));
+    }
+    root.appendChild(h('div', { class: 'hint', style: 'margin:6px 4px 8px', text: 'แตะ "ข้อ ..." เพื่อดูโจทย์และเฉลย' }));
+
+    const maxSecs = Math.max.apply(null, [1].concat(qs.map(function (q) { return q.secs || 0; })));
     function subsOf(q) {
       const t = [];
       if (q.skipped && q.my_answer) t.push('↩ ข้ามก่อนแล้วกลับมาตอบ');
@@ -2117,27 +2159,30 @@ function renderResult(res, scrollToList) {
       if (q.marked) t.push('⚑ ติดดาว');
       return t;
     }
-    const rows = [
-      cmpRow('คะแนน', function (c) { return { text: c.score + '/' + nq }; }),
-      cmpRow('เวลารวม', function (c) { return { text: fmtClock(c.time_secs) }; })
-    ];
-    for (let i = 0; i < nq; i++) {
-      rows.push(cmpRow(
-        h('button', { type: 'button', class: 'qrow-b', text: 'ข้อ ' + (qs[i] ? qs[i].q_order : i + 1),
-                      onclick: function () { openQuestionModal(qs, i); } }),
-        function (c) {
-          const q = c.per_q[i];
-          if (!q) return { text: '–' };
-          const subs = c.is_current && qs[i] ? subsOf(qs[i]) : [];
-          if (q.correct) return { text: '✓ ' + fmtClock(q.secs), cls: 'ok', subs: subs };
-          if (q.answered) return { text: '✗ ' + fmtClock(q.secs), cls: 'bad', subs: subs };
-          return { text: q.secs > 0 ? '– ' + fmtClock(q.secs) : '–', subs: subs };
-        }));
-    }
-    root.appendChild(h('div', { class: 'cmp-wrap' },
-      h('table', { class: 'cmp' }, h('thead', null, head), h('tbody', null, rows))));
-    if (multi && a.attempt_no >= 2) {
-      root.appendChild(h('div', { class: 'hint', style: 'margin:6px 4px 0', text: 'เวลาที่ลดลงส่วนหนึ่งอาจมาจากการจำข้อได้' }));
+    const list = h('div', { class: 'plist' });
+    qs.forEach(function (q, i) {
+      const correct = q.result === 'correct';
+      const answered = !!q.my_answer;
+      const cls = correct ? 'ok' : (answered ? 'bad' : 'na');
+      const prevQ = prevAtt && prevAtt.per_q ? prevAtt.per_q[i] : null;
+      let prevTxt = '';
+      if (prevQ && prevQ.secs > 0 && q.secs > 0) {
+        const d = Math.round(q.secs - prevQ.secs);
+        prevTxt = 'รอบก่อน ' + fmtClock(prevQ.secs) + (d === 0 ? '' : (d < 0 ? '  (เร็วขึ้น ' + fmtClock(-d) + ')' : '  (ช้าลง ' + fmtClock(d) + ')'));
+      }
+      const subs = subsOf(q);
+      list.appendChild(h('div', { class: 'prow ' + cls },
+        h('button', { type: 'button', class: 'pq', text: 'ข้อ ' + q.q_order, onclick: function () { openQuestionModal(qs, i); } }),
+        h('div', { class: 'pmid' },
+          h('div', { class: 'ptop' },
+            h('span', { class: 'pmark', text: correct ? '✓ ถูก' : (answered ? '✗ ผิด' : (q.result === 'out_of_time' ? '⏰ ไม่ทัน' : '– ว่าง')) }),
+            h('span', { class: 'ptime', text: q.secs > 0 ? fmtClock(q.secs) : '–' })),
+          h('div', { class: 'pbar' }, h('i', { style: 'width:' + Math.max(q.secs > 0 ? 3 : 0, Math.round(100 * (q.secs || 0) / maxSecs)) + '%' })),
+          (subs.length || prevTxt) ? h('div', { class: 'psub', text: subs.concat(prevTxt ? [prevTxt] : []).join('  •  ') }) : null)));
+    });
+    root.appendChild(list);
+    if (prevAtt) {
+      root.appendChild(h('div', { class: 'hint', style: 'margin:8px 4px 0', text: 'เวลาที่ลดลงส่วนหนึ่งอาจมาจากการจำข้อได้' }));
     }
   }
 

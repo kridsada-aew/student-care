@@ -680,3 +680,56 @@ body.qm-open { overflow: hidden; }
 .wm-sub { margin-top: 2px; font-size: 13px; color: #64748b; overflow-wrap: anywhere; }
 .wm-status { margin-top: 4px; font-size: 14px; color: #92400e; }
 .wm-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+
+
+/* ---------- ขั้นที่ 6: ผลโหมดฝึกทีละรอบ / ดูผู้ชนะทีละคน ---------- */
+.rpills { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 8px; }
+.rpill { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 8px 14px; border-radius: 14px;
+  border: 1.5px solid #e2e8f0; background: #fff; font-family: inherit; cursor: pointer; text-align: left; }
+.rpill .rp-n { font-weight: 700; font-size: 15px; color: #1e293b; }
+.rpill .rp-s { font-size: 12.5px; color: #64748b; }
+.rpill.on { border-color: var(--primary); background: var(--primary-l); cursor: default; }
+.rpill.on .rp-n { color: var(--primary-d); }
+.vsprev { margin: 4px 0 2px; padding: 10px 14px; border-radius: 12px; background: #f1f5f9; font-size: 15px; color: #334155; }
+
+.plist, .wrows { display: grid; gap: 10px; }
+.prow, .wrow { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; border-radius: 16px; background: #fff;
+  border: 1px solid #e2e8f0; border-left-width: 6px; }
+.prow.ok, .wrow.ok { border-left-color: #16a34a; }
+.prow.bad, .wrow.bad { border-left-color: #dc2626; }
+.prow.na, .wrow.na { border-left-color: #94a3b8; }
+.pq, .wq { flex: none; min-width: 56px; padding: 6px 10px; border-radius: 10px; border: 0; background: #eef2ff; color: var(--primary-d);
+  font-family: inherit; font-weight: 700; font-size: 15px; text-align: center; }
+.pq { cursor: pointer; }
+.pmid, .wmid2 { flex: 1; min-width: 0; }
+.ptop, .wtop { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.pmark, .wmk { font-weight: 700; font-size: 15px; }
+.prow.ok .pmark, .wrow.ok .wmk { color: #15803d; }
+.prow.bad .pmark, .wrow.bad .wmk { color: #b91c1c; }
+.prow.na .pmark, .wrow.na .wmk { color: #64748b; }
+.ptime, .wtm { font-size: 20px; font-weight: 800; font-variant-numeric: tabular-nums; color: #0f172a; }
+.pbar, .wbar { margin-top: 6px; height: 8px; border-radius: 4px; background: #f1f5f9; overflow: hidden; }
+.pbar i, .wbar i { display: block; height: 100%; border-radius: 4px; background: #94a3b8; }
+.prow.ok .pbar i, .wrow.ok .wbar i { background: #22c55e; }
+.prow.bad .pbar i, .wrow.bad .wbar i { background: #ef4444; }
+.psub, .wsubt { margin-top: 6px; font-size: 13px; color: #64748b; overflow-wrap: anywhere; }
+
+.wtabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 12px; }
+.wtab { display: flex; align-items: center; gap: 8px; padding: 9px 16px; border-radius: 999px; border: 1.5px solid #e2e8f0; background: #fff;
+  font-family: inherit; font-size: 15px; font-weight: 600; color: #334155; cursor: pointer; }
+.wtab .wt-m { font-size: 22px; line-height: 1; }
+.wtab.on { border-color: var(--primary); background: var(--primary-l); color: var(--primary-d); }
+.wd-head { margin-bottom: 8px; }
+.wd-title { font-size: 22px; font-weight: 800; }
+.wdet .stats { margin-top: 8px; }
+.wdet .wrows { margin-top: 12px; }
+
+/* แถวผู้ชนะไล่ขึ้นทีละแถว + แถบเวลาค่อยๆ ยาวขึ้น */
+@keyframes wrowIn { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+@keyframes wbarGrow { from { width: 0; } to { width: var(--w); } }
+.wdet .wrow { opacity: 0; animation: wrowIn .38s ease-out forwards; animation-delay: calc(var(--i, 0) * 90ms); }
+.wdet .wrow .wbar i { width: 0; animation: wbarGrow .7s cubic-bezier(.22, .8, .3, 1) forwards; animation-delay: calc(var(--i, 0) * 90ms + 180ms); }
+@media (prefers-reduced-motion: reduce) {
+  .wdet .wrow { opacity: 1; animation: none; }
+  .wdet .wrow .wbar i { width: var(--w); animation: none; }
+}
