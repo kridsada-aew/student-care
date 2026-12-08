@@ -90,11 +90,16 @@ async function showSeasons(msg) {
       h('div', { class: 'qact h' },
         btn('ghost small', s.locked ? 'ดู' : 'แก้ไข', function () { openSeasonEditor(s); }),
         btn('ghost small', 'คะแนนทั้งหมด', function () { showSeasonScores(s); }),
-        s.locked ? btn('ghost small', 'ผู้ชนะ', function () { showWinners(s); }) : null,
+        s.locked ? (function () {
+          const b = btn('ghost small', 'ผู้ชนะ', function () { showWinners(s); });
+          b.setAttribute('data-winners-season', String(s.id));
+          return b;
+        })() : null,
         btn('ghost small', s.locked ? 'ปลดล็อกผล' : 'ล็อกผล', function () { confirmSeasonLock(s); }),
         s.locked ? null : btn('ghost small', 'ลบ', function () { confirmDeleteSeason(s, nSets); }))));
   });
   mount(shell('seasons', body));
+  paintPending(document);
 }
 
 function confirmDeleteSeason(s, nSets) {
@@ -957,12 +962,46 @@ async function changeAllowance(s, studentId, extra, x) {
       if (!d || !b) return;
       b.disabled = false;
       b.textContent = d[1];
+      b.setAttribute('data-key', d[0]);
       b.classList.toggle('active', active === d[0]);
       b.onclick = function () { d[2](); };
     });
+    paintPending(root);                 // วาดจากค่าที่จำไว้ทันที ไม่ให้จุดแดงกะพริบหาย
+    setTimeout(refreshPending, 0);      // แล้วโหลดค่าล่าสุดมาอัปเดต
     return root;
   };
 })();
+
+/* ---------- จุดแดงแจ้งครู: มีข้อความผู้ชนะรอตรวจ ----------
+   - จำนวนมาจาก exam_admin_pending_winners (นับข้อความสถานะ "รอครูตรวจ")
+   - แสดงที่แท็บ Season (จำนวนรวม) และที่ปุ่ม "ผู้ชนะ" ของแต่ละ season
+   - อัปเดตทุกครั้งที่เปลี่ยนหน้า และทุก 60 วินาทีขณะเปิดหน้าไว้ ถ้าโหลดไม่ได้จะไม่แสดงอะไร (ไม่รบกวนการใช้งาน) */
+const PENDING = { total: 0, by: {} };
+
+function paintPending(root) {
+  if (!root || !root.querySelectorAll) return;
+  root.querySelectorAll('.pdot').forEach(function (el) { el.remove(); });
+  function dot(n) { return h('span', { class: 'pdot', text: String(n), 'aria-label': 'มีข้อความรอตรวจ ' + n + ' รายการ' }); }
+  const tab = root.querySelector('.tabs .tab[data-key="seasons"]');
+  if (tab && PENDING.total > 0) tab.appendChild(dot(PENDING.total));
+  root.querySelectorAll('[data-winners-season]').forEach(function (b) {
+    const n = PENDING.by[b.getAttribute('data-winners-season')] || 0;
+    if (n > 0) b.appendChild(dot(n));
+  });
+}
+
+async function refreshPending() {
+  if (!SESS) return;
+  let r;
+  try { r = await rpc('exam_admin_pending_winners', {}); } catch (e) { return; }
+  if (!r) return;
+  PENDING.total = r.total || 0;
+  PENDING.by = {};
+  (r.by_season || []).forEach(function (x) { PENDING.by[String(x.season_id)] = x.n; });
+  paintPending(document);
+}
+
+setInterval(function () { if (SESS && !document.hidden) refreshPending(); }, 60000);
 
 
 /* =====================================================================
@@ -1115,7 +1154,7 @@ async function showWinners(s, msg) {
       h('h3', { text: 'ผู้ชนะ: ' + s.name }),
       h('div', { class: 'hint', text: 'ข้อความรอครูตรวจ ' + pending + ' รายการ จากผู้ชนะทั้งหมด ' + rows.length + ' คน' }),
       h('div', { class: 'hint', style: 'margin-top:6px',
-        text: 'อันดับ 1-3 ของแต่ละชุด Mini Test (คะแนนมากสุด เสมอกันดูเวลารวมน้อยกว่า) ระบบแสดงอันดับและ "ชื่อที่แสดง" (ที่นักเรียนตั้งก่อนสอบ) ทันทีเมื่อ season จบ ไม่ต้องรอครู ครูตรวจเฉพาะข้อความ (คณะ/คำคม) ที่ผู้ชนะเขียนทีหลัง กด "อนุมัติ" จึงจะแสดง ถ้าชื่อที่แสดงไม่เหมาะสม กด "ซ่อนจากกระดาน" ได้ (ผู้ชนะแก้เองไม่ได้) ผู้ที่ทำชุดเดียวกันจะดูคะแนน เวลารายข้อ และ "ย้อนดูการสอบ" ของผู้ชนะที่ไม่ถูกซ่อนได้ ปลดล็อก season จะซ่อนประกาศทั้งหมดชั่วคราว' })),
+        text: 'อันดับ 1-3 ของแต่ละชุด Mini Test (คะแนนมากสุด เสมอกันดูเวลารวมน้อยกว่า) ระบบแสดงอันดับและ "ชื่อที่แสดง" (ที่นักเรียนตั้งก่อนสอบ) ทันทีเมื่อ season จบ ไม่ต้องรอครู ครูตรวจเฉพาะข้อความ (คณะ/คำคม) ที่ผู้ชนะเขียนทีหลัง กด "อนุมัติ" จึงจะแสดง ถ้าชื่อที่แสดงไม่เหมาะสม กด "ซ่อนจากกระดาน" ได้ (ผู้ชนะแก้เองไม่ได้) ผู้ชนะเขียนหรือแก้ข้อความได้ภายใน 3 วันหลัง season จบ (หลังจากนั้นระบบล็อกไม่ให้แก้ ข้อความที่อนุมัติแล้วยังแสดงอยู่) เมื่อมีข้อความใหม่หรือที่แก้แล้ว จะมีจุดแดงที่แท็บ Season และที่ปุ่ม "ผู้ชนะ" ผู้ที่ทำชุดเดียวกันจะดูคะแนน เวลารายข้อ และ "ย้อนดูการสอบ" ของผู้ชนะที่ไม่ถูกซ่อนได้ ปลดล็อก season จะซ่อนประกาศทั้งหมดชั่วคราว' })),
     msg ? h('div', { class: 'msgbox ok', text: msg }) : null,
     list));
 }

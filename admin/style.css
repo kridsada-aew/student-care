@@ -197,3 +197,8 @@ button, input, textarea, select { font-family: inherit; font-size: 15px; }
 .mb-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
 .mb-m .katex { font-size: 1.05em; }
 .mb-img { margin-top: 6px; }
+
+
+/* จุดแดงแจ้งครู: มีข้อความผู้ชนะรอตรวจ */
+.pdot { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; margin-left: 6px; padding: 0 5px;
+  border-radius: 9px; background: #dc2626; color: #fff; font-size: 12px; font-weight: 700; line-height: 1; vertical-align: middle; }
