@@ -276,7 +276,6 @@ async function showList() {
   const overall = win ? (win.overall || []) : [];            // อันดับรวมทั้ง season (Top 3)
   const overallMine = win ? (win.overall_mine || []) : [];   // อันดับรวมของตัวเอง
   // สิ่งที่ผู้ชนะต้องทำ: ยังไม่ได้ตอบ หรือครูขอให้แก้ข้อความ (ใช้ทำจุดแดง)
-  const todo = mine.filter(function (w) { return w.status === 'invited' || w.status === 'rejected'; }).length;
 
   // รอบปัจจุบัน = season ล่าสุดที่จบแล้ว (ดูจากกระดานผู้ชนะและชุดที่ฉันเคยสอบ) ที่เหลือคือรอบก่อนหน้า
   const nowMs = res.server_now ? new Date(res.server_now).getTime() : Date.now();
@@ -292,10 +291,16 @@ async function showList() {
   const seasonOrder = Object.keys(seasonsSeen).map(function (k) { return seasonsSeen[k]; })
     .sort(function (a, b) { return new Date(b.ends || 0) - new Date(a.ends || 0); });
   const curId = seasonOrder.length ? seasonOrder[0].id : null;
+  const prevId = seasonOrder.length > 1 ? seasonOrder[1].id : null;   // "รอบก่อนหน้า" แสดงเฉพาะรอบที่จบก่อนรอบปัจจุบันอันเดียว
   const inCur = function (x) { return x.season_id === curId; };
+  const inPrev = function (x) { return prevId !== null && x.season_id === prevId; };
+  S.serverNowMs = nowMs;   // ใช้เช็กว่ายังเขียน/แก้ข้อความผู้ชนะได้ไหม
   const seasonEnded = function (x) { return !!x.season_ends_at && new Date(x.season_ends_at).getTime() <= nowMs; };
-  const todoCur = mine.filter(function (w) { return (w.status === 'invited' || w.status === 'rejected') && inCur(w); }).length;
-  const todoOld = todo - todoCur;
+  // จุดแดง: ผู้ชนะที่ยังเขียน/แก้ข้อความได้ (ยังไม่หมดเวลา) และยังไม่ได้ทำ หรือครูขอให้แก้
+  const needsAction = function (w) { return (w.status === 'invited' || w.status === 'rejected') && canEditWinner(w); };
+  const todoCur = mine.filter(function (w) { return needsAction(w) && inCur(w); }).length;
+  const todoOld = mine.filter(function (w) { return needsAction(w) && inPrev(w); }).length;
+  const todo = todoCur + todoOld;
 
   const openCount = practice.length + arena.filter(function (s) { return s.phase === 'open'; }).length;
   const doneCount = sets.reduce(function (n, x) { return n + (x.results || []).length; }, 0);
@@ -375,7 +380,7 @@ async function showList() {
 
   function drawWinners(scope) {
     const cur = scope === 'cur';
-    const pick = function (x) { return cur ? inCur(x) : !inCur(x); };
+    const pick = function (x) { return cur ? inCur(x) : inPrev(x); };
     const bRows = board.filter(pick);
     const oRows = overall.filter(pick);
     // การ์ดของตัวเอง (กระชับ): ทุกสถานะ เพื่อให้เขียน/แก้/ลบข้อความได้ตลอด
@@ -386,7 +391,7 @@ async function showList() {
     }
     if (!bRows.length && !oRows.length) {
       body.appendChild(h('div', { class: 'hint', style: 'margin:12px 4px',
-        text: cur ? 'ยังไม่มีการประกาศผู้ชนะ จะแสดงทันทีเมื่อ season จบเวลา' : 'ยังไม่มีผลของรอบก่อนหน้า' }));
+        text: cur ? 'ยังไม่มีการประกาศผู้ชนะ จะแสดงทันทีเมื่อ season จบเวลา' : 'ยังไม่มีผลของรอบก่อนหน้า (แสดงเฉพาะรอบที่จบก่อนรอบปัจจุบันรอบเดียว)' }));
     } else {
       winnerSeasonBlocks(bRows, mine, sets, oRows, overallMine.filter(pick)).forEach(function (n) { body.appendChild(n); });
     }
@@ -536,6 +541,12 @@ function editDisplayName(after) {
   $('dlgBody').appendChild(inp);
 }
 
+// ยังเขียน/แก้/ลบข้อความได้ไหม (กำหนดโดยเซิร์ฟเวอร์: edit_until = วันจบ season + จำนวนวันที่ตั้งไว้)
+function canEditWinner(w) {
+  if (!w.edit_until) return true;
+  return (S.serverNowMs || Date.now()) <= new Date(w.edit_until).getTime();
+}
+
 // การ์ดของผู้ชนะเอง (กระชับ 1 แถบ): อันดับ + สถานะ + ปุ่ม "มีอะไรอยากบอกให้เพื่อนๆ ไหม"
 function winnerMineCard(w) {
   const sub = 'Season: ' + w.season_name + '  •  ' + winnerScoreText(w) + (w.nickname ? '  •  ในชื่อ "' + w.nickname + '"' : '');
@@ -544,26 +555,26 @@ function winnerMineCard(w) {
   function clearBtn(label) { return btn('ghost small', label, function () { askClearMessage(w); }); }
   let status = '';
   let preview = null;
+  const open = canEditWinner(w);
+  const until = w.edit_until ? '  (เขียนหรือแก้ได้ถึง ' + fmtDateTime(w.edit_until) + ')' : '';
+  const closedNote = '  •  หมดเวลาแก้ไขข้อความแล้ว';
 
   if (w.status === 'invited') {
-    status = 'อันดับของคุณแสดงให้เพื่อนๆ เห็นแล้ว';
-    acts.appendChild(write('มีอะไรอยากบอกให้เพื่อนๆ ไหม', true));
+    status = 'อันดับของคุณแสดงให้เพื่อนๆ เห็นแล้ว' + (open ? until : closedNote);
+    if (open) acts.appendChild(write('มีอะไรอยากบอกให้เพื่อนๆ ไหม', true));
     if (!w.nickname) acts.appendChild(btn('ghost small', 'ตั้งชื่อที่แสดง', function () { editDisplayName(showList); }));
   } else if (w.status === 'pending') {
-    status = '⏳ ข้อความรอครูตรวจ (อันดับของคุณแสดงตามปกติ)';
+    status = '⏳ ข้อความรอครูตรวจ (อันดับของคุณแสดงตามปกติ)' + (open ? until : closedNote);
     preview = winnerPreview(w);
-    acts.appendChild(write('แก้ไขข้อความ'));
-    acts.appendChild(clearBtn('ลบข้อความ'));
+    if (open) { acts.appendChild(write('แก้ไขข้อความ')); acts.appendChild(clearBtn('ลบข้อความ')); }
   } else if (w.status === 'approved') {
-    status = '✅ ข้อความของคุณแสดงให้เพื่อนๆ เห็นแล้ว';
+    status = '✅ ข้อความของคุณแสดงให้เพื่อนๆ เห็นแล้ว' + (open ? until : closedNote);
     preview = winnerPreview(w);
-    acts.appendChild(write('แก้ไขข้อความ'));
-    acts.appendChild(clearBtn('ลบข้อความ'));
+    if (open) { acts.appendChild(write('แก้ไขข้อความ')); acts.appendChild(clearBtn('ลบข้อความ')); }
   } else if (w.status === 'rejected') {
-    status = 'ครูขอให้แก้ข้อความ' + (w.review_note ? ': ' + w.review_note : '') + ' (อันดับของคุณแสดงตามปกติ)';
+    status = 'ครูขอให้แก้ข้อความ' + (w.review_note ? ': ' + w.review_note : '') + ' (อันดับของคุณแสดงตามปกติ)' + (open ? until : closedNote);
     if (w.faculty || w.message) preview = winnerPreview(w);
-    acts.appendChild(write('แก้ไขและส่งใหม่', true));
-    acts.appendChild(clearBtn('ลบข้อความ'));
+    if (open) { acts.appendChild(write('แก้ไขและส่งใหม่', true)); acts.appendChild(clearBtn('ลบข้อความ')); }
   } else {   // declined = ครูซ่อนไว้
     status = 'ครูซ่อนอันดับนี้ไว้' + (w.review_note ? ': ' + w.review_note : '') + ' หากสงสัยให้ติดต่อครู';
   }
