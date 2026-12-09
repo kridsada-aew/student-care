@@ -202,3 +202,10 @@ button, input, textarea, select { font-family: inherit; font-size: 15px; }
 /* จุดแดงแจ้งครู: มีข้อความผู้ชนะรอตรวจ */
 .pdot { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; margin-left: 6px; padding: 0 5px;
   border-radius: 9px; background: #dc2626; color: #fff; font-size: 12px; font-weight: 700; line-height: 1; vertical-align: middle; }
+
+
+/* สวิตช์เปิด/ปิดโหมด Mini Test */
+.modesw { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin: 0 0 12px; padding: 12px 14px;
+  border-radius: 14px; border: 1px solid #bbf7d0; background: #f0fdf4; }
+.modesw.off { border-color: #fecaca; background: #fef2f2; }
+.modesw .ms-txt { flex: 1; min-width: 220px; }

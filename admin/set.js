@@ -98,6 +98,7 @@ async function showSeasons(msg) {
         btn('ghost small', s.locked ? 'ปลดล็อกผล' : 'ล็อกผล', function () { confirmSeasonLock(s); }),
         s.locked ? null : btn('ghost small', 'ลบ', function () { confirmDeleteSeason(s, nSets); }))));
   });
+  if (body.insertBefore && body.firstChild) body.insertBefore(miniSwitchCard(), body.firstChild);
   mount(shell('seasons', body));
   paintPending(document);
 }
@@ -388,6 +389,7 @@ function drawSets() {
   } else {
     list.forEach(function (r) { body.appendChild(setCard(r, false)); });
   }
+  if (body.insertBefore && body.firstChild) body.insertBefore(miniSwitchCard(), body.firstChild);
   mount(shell('sets', body));
 }
 
@@ -971,6 +973,53 @@ async function changeAllowance(s, studentId, extra, x) {
     return root;
   };
 })();
+
+/* ---------- สวิตช์เปิด/ปิดโหมด Mini Test ----------
+   - สถานะเก็บในฐานข้อมูล (exam_settings) ปิดแล้วนักเรียนเห็นการ์ด "ยังไม่เปิดให้ใช้งาน" และเริ่ม Mini Test ไม่ได้
+   - คนที่กำลังสอบอยู่ทำต่อจนส่งได้ ข้อมูลไม่ถูกลบ season ยังจบ/ล็อก/คำนวณผู้ชนะตามเวลาเดิม
+   - ถ้ายังไม่ได้รัน SQL ขั้นที่ 8 จะไม่แสดงสวิตช์ (ไม่รบกวนหน้าอื่น) */
+function miniSwitchCard() {
+  const box = h('div', { class: 'modesw' });
+  box.style.display = 'none';
+
+  function draw(on) {
+    box.textContent = '';
+    box.className = 'modesw ' + (on ? 'on' : 'off');
+    box.style.display = '';
+    box.appendChild(h('div', { class: 'ms-txt' },
+      h('b', { text: 'โหมด ' + MINI_NAME + ': ' + (on ? 'เปิดให้นักเรียนใช้งาน' : 'ปิดอยู่ — นักเรียนยังเข้าไม่ได้') }),
+      h('div', { class: 'hint', style: 'margin-top:2px',
+        text: on ? 'ปิดได้ถ้ายังไม่พร้อม (คนที่กำลังสอบอยู่ทำต่อจนจบได้ ข้อมูลไม่หาย)'
+                 : 'นักเรียนเห็นการ์ด "ยังไม่เปิดให้ใช้งาน" และเริ่ม ' + MINI_NAME + ' ไม่ได้ ผลและกระดานผู้ชนะเดิมถูกซ่อนไว้ชั่วคราว' })));
+    box.appendChild(btn(on ? 'ghost small' : 'primary small', (on ? 'ปิดโหมด ' : 'เปิดโหมด ') + MINI_NAME,
+      function () { confirmToggle(!on); }));
+  }
+
+  function confirmToggle(next) {
+    showDialog({
+      icon: next ? '🟢' : '⏸️', title: (next ? 'เปิดโหมด ' : 'ปิดโหมด ') + MINI_NAME,
+      message: next
+        ? 'นักเรียนจะเห็นชุด ' + MINI_NAME + ' ที่อยู่ใน season ที่เปิดอยู่ และเริ่มสอบได้ตามเวลาที่ตั้งไว้'
+        : 'นักเรียนจะไม่เห็นและเริ่มสอบ ' + MINI_NAME + ' ไม่ได้ คนที่กำลังสอบอยู่ทำต่อจนส่งได้\nSeason ยังจบ ล็อก และคำนวณผู้ชนะตามเวลาเดิม ข้อมูลไม่ถูกลบ ส่วนผลและกระดานผู้ชนะเดิมจะถูกซ่อนจากนักเรียนระหว่างที่ปิด',
+      buttons: [
+        { text: 'ยกเลิก', cls: 'ghost', focus: true },
+        { text: next ? 'เปิด' : 'ปิด', cls: next ? 'primary' : 'danger', onClick: async function () {
+          showBusy('กำลังบันทึก...');
+          try {
+            const r = await rpc('exam_admin_set_arena_enabled', { p_enabled: next });
+            hideBusy();
+            draw(!(r && r.arena_enabled === false));
+          } catch (e) { hideBusy(); handleErr(e, 'บันทึกไม่สำเร็จ'); }
+        } }
+      ]
+    });
+  }
+
+  rpc('exam_admin_get_mode_settings', {})
+    .then(function (r) { draw(!(r && r.arena_enabled === false)); })
+    .catch(function () { /* ยังไม่ได้รัน SQL ขั้นที่ 8: ไม่แสดงสวิตช์ */ });
+  return box;
+}
 
 /* ---------- จุดแดงแจ้งครู: มีข้อความผู้ชนะรอตรวจ ----------
    - จำนวนมาจาก exam_admin_pending_winners (นับข้อความสถานะ "รอครูตรวจ")
