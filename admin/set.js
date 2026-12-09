@@ -406,7 +406,11 @@ function confirmDeleteSet(s) {
   showDialog({
     icon: '🗑️', title: 'ลบชุดข้อสอบ',
     message: 'ลบชุด "' + s.name + '" ?\n(ข้อสอบในคลังไม่ถูกลบ)' +
-      (s.n_attempts_all > 0 ? '\n\nชุดนี้มีคนสอบแล้ว ลบไม่ได้' : ''),
+      (s.n_attempts_all > 0
+        ? (s.mode === 'practice'
+            ? '\n\nชุดนี้มี ' + s.n_attempts_all + ' รอบสอบ จะถูกลบถาวรพร้อมประวัติการสอบทั้งหมดของนักเรียน กู้คืนไม่ได้'
+            : '\n\nชุดนี้มีคนสอบแล้ว ลบไม่ได้')
+        : ''),
     buttons: [
       { text: 'ไม่ลบ', cls: 'ghost', focus: true },
       { text: 'ลบ', cls: 'danger', onClick: async function () {
