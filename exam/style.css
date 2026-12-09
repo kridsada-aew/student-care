@@ -747,3 +747,9 @@ body.qm-open { overflow: hidden; }
 .ob-who { font-weight: 700; }
 .ob-sets { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 2px; font-size: 14px; color: #475569; }
 .ob-set { white-space: nowrap; }
+
+
+/* ---------- ครูปิดโหมด Mini Test: การ์ดกดไม่ได้ ---------- */
+.hubcard.off { cursor: default; background: linear-gradient(135deg, #64748b, #94a3b8); box-shadow: none; opacity: .92; }
+.hubcard.off:hover { transform: none; box-shadow: none; }
+.hubcard.off .hc-meta { background: rgba(255, 255, 255, .28); }

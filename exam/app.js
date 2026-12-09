@@ -266,6 +266,7 @@ async function showList() {
   const sets = res.sets || [];
   LAST_SETS = sets;
   S.displayName = res.display_name || '';
+  const arenaOn = res.arena_enabled !== false;   // ครูปิดโหมด Mini Test อยู่หรือไม่
   const practice = sets.filter(function (s) { return s.mode === 'practice' && s.phase === 'open'; });
   const arena = sets.filter(function (s) { return s.mode === 'arena' && (s.phase === 'open' || s.phase === 'upcoming'); });
   const endedPractice = sets.filter(function (s) { return s.mode === 'practice' && s.phase !== 'open'; });
@@ -320,16 +321,15 @@ async function showList() {
           h('div', { class: 'hstat' }, h('b', { text: String(doneCount) }), h('span', { text: 'ผลสอบของฉัน' })))));
   }
 
-  const TOPS = [
-    { id: 'practice', label: '📝 โหมดฝึก', dot: false },
-    { id: 'arena', label: '🏆 ' + MINI_NAME, dot: todo > 0 }
-  ];
+  const TOPS = [{ id: 'practice', label: '📝 โหมดฝึก', dot: false }];
+  if (arenaOn) TOPS.push({ id: 'arena', label: '🏆 ' + MINI_NAME, dot: todo > 0 });
   const SUBS = [
     { id: 'open', label: MINI_NAME + ' ที่เปิดอยู่', dot: false },
     { id: 'win', label: 'ประกาศผล ' + MINI_NAME + ' รอบปัจจุบัน', dot: todoCur > 0 },
     { id: 'old', label: 'ประกาศผล ' + MINI_NAME + ' รอบก่อนหน้า', dot: todoOld > 0 }
   ];
   if (LIST_TAB !== 'practice' && LIST_TAB !== 'arena') LIST_TAB = 'practice';
+  if (!arenaOn && LIST_TAB === 'arena') LIST_TAB = 'practice';
   if (!SUBS.some(function (t) { return t.id === LIST_SUB; })) LIST_SUB = 'open';
 
   const nav = h('div', { class: 'lnav', role: 'tablist' });
@@ -456,13 +456,26 @@ async function showList() {
         h('div', { class: 'hc-meta', text: meta }),
         h('div', { class: 'hc-go', text: 'เข้าสู่โหมดนี้  →' }));
     }
+    const miniCard = arenaOn
+      ? card('arena', 'mini', '🏆', MINI_NAME,
+          'แข่งกับเพื่อนในแต่ละรอบ สอบได้ครั้งเดียวต่อชุด แล้วดูว่า Top 3 บริหารเวลาอย่างไร',
+          arenaOpen + ' ชุดที่เปิดอยู่' + (arenaSoon ? '  •  เร็วๆ นี้ ' + arenaSoon + ' ชุด' : ''), todo > 0)
+      : h('div', { class: 'hubcard mini off', role: 'group', 'aria-disabled': 'true', 'aria-label': MINI_NAME + ' ยังไม่เปิดให้ใช้งาน' },
+          h('div', { class: 'hc-ico', 'aria-hidden': 'true', text: '🏆' }),
+          h('div', { class: 'hc-title', text: MINI_NAME }),
+          h('div', { class: 'hc-desc', text: 'ยังไม่เปิดให้ใช้งาน รอประกาศจากครูนะ' }),
+          h('div', { class: 'hc-meta', text: 'เร็วๆ นี้' }));
     root.appendChild(h('div', { class: 'hub' },
       card('practice', 'practice', '📝', 'โหมดฝึก',
         'ฝึกทำข้อสอบจับเวลา เทียบกับตัวเอง ทำซ้ำได้หลายรอบ ดูว่าเวลาและจุดพลาดดีขึ้นแค่ไหน',
         practice.length + ' ชุดที่เปิดอยู่', false),
-      card('arena', 'mini', '🏆', MINI_NAME,
-        'แข่งกับเพื่อนในแต่ละรอบ สอบได้ครั้งเดียวต่อชุด แล้วดูว่า Top 3 บริหารเวลาอย่างไร',
-        arenaOpen + ' ชุดที่เปิดอยู่' + (arenaSoon ? '  •  เร็วๆ นี้ ' + arenaSoon + ' ชุด' : ''), todo > 0)));
+      miniCard));
+    // ปิดโหมดอยู่ แต่มี Mini Test ที่สอบค้างอยู่: ให้ทำต่อจนส่งได้
+    const resumeSets = arenaOn ? [] : sets.filter(function (x) { return x.mode === 'arena' && x.open_attempt_id; });
+    if (resumeSets.length) {
+      root.appendChild(h('div', { class: 'sec', text: '⏳ คุณมีข้อสอบ Mini Test ที่ยังทำไม่เสร็จ' }));
+      root.appendChild(h('div', { class: 'sets' }, resumeSets.map(function (x) { return setCard(x, true); })));
+    }
     mount(root);
   }
 
